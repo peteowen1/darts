@@ -9,7 +9,7 @@ Write-Host "Uploading $($files.Count) parquet files to R2 bucket inthegame-data/
 foreach ($f in $files) {
     $key = "inthegame-data/darts/$($f.Name)"
     Write-Host "  -> $key ($([math]::Round($f.Length / 1KB, 1)) KB)"
-    wrangler r2 object put $key --file="$($f.FullName)" --content-type="application/octet-stream" --remote
+    wrangler r2 object put $key --file="$($f.FullName)" --content-type="application/vnd.apache.parquet" --cache-control="public, max-age=300" --remote
 }
 $cacheDir = "C:\dev\darts\data-raw\cache"
 $cacheFiles = @(

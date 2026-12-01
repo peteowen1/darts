@@ -61,7 +61,7 @@ jobs:
           fi
           for f in data-raw/output/itg_r2/*.parquet; do
             bn=$(basename "$f")
-            wrangler r2 object put "inthegame-data/darts/${bn}" --file="$f" --content-type="application/octet-stream" --remote
+            wrangler r2 object put "inthegame-data/darts/${bn}" --file="$f" --content-type="application/vnd.apache.parquet" --cache-control="public, max-age=300" --remote
           done
           for f in mastercaller_majors.parquet mastercaller_eurotour.parquet dc_matches_raw.parquet dc_pbp_legs.parquet dc_pbp_visits.parquet; do
             if [ -f "data-raw/cache/${f}" ]; then
