@@ -212,6 +212,70 @@ ratings <- estimate_player_ratings(all_matches, match_pbp = match_pbp,
                                    leg_model = leg_model_final) |>
   left_join(oom |> select(player_key, oom_rank, prize_money_k), by = "player_key")
 
+# Ensure all 128 WC 2027 draw players appear in ratings.parquet (unseen international qualifiers get conservative defaults)
+missing_wc <- draw |>
+  filter(!(player_key %in% ratings$player_key))
+if (nrow(missing_wc) > 0L) {
+  cli_alert_info("Adding {nrow(missing_wc)} unseen WC 2027 qualifiers to ratings with conservative 79.5 prior: {paste(missing_wc$player_name, collapse = ', ')}")
+  unseen_rows <- tibble::tibble(
+    player_key = missing_wc$player_key,
+    player_name = missing_wc$player_name,
+    n_matches = 0L,
+    n_matches_365 = 0L,
+    n_matches_90 = 0L,
+    n_pro_matches = 0L,
+    n_major_matches = 0L,
+    n_stage_matches = 0L,
+    pct_core_opp = 0,
+    win_rate = NA_real_,
+    eff_legs_total = 0,
+    raw_w_avg = NA_real_,
+    avg_90d = NA_real_,
+    avg_365d = NA_real_,
+    eff_legs_stage = 0,
+    stage_w_avg = NA_real_,
+    eff_legs_floor = 0,
+    floor_w_avg = NA_real_,
+    raw_tier_prior = 79.5,
+    avg_sd = NA_real_,
+    primary_tier = "qualifier",
+    pro_trust = 0,
+    player_prior_3da = 79.5,
+    avg_skill = 79.5,
+    stage_delta = 0,
+    bt_theta = -0.70,
+    elo = 1240,
+    elo_matches = 0L,
+    last_match_date = as.Date(NA),
+    pbp_matches = 0L,
+    w_scoring_v = 0,
+    w_co_att = 0,
+    scoring_skill = 83.5,
+    first9_skill = 84.5,
+    finishing_cva = 0,
+    co_pct_skill = NA_real_,
+    rate_180 = NA_real_,
+    rate_140_plus = NA_real_,
+    rate_100_plus = NA_real_,
+    hold_rate_eb = NA_real_,
+    break_rate_eb = NA_real_,
+    pbp_scoring_sd = NA_real_,
+    avg_co_darts = NA_real_,
+    bt_theta_raw = -0.70,
+    elo_raw = 1240,
+    pro_connectivity = 0,
+    bt_3da_equiv = 79.5,
+    elo_3da_equiv = 79.5,
+    itg_rating = 79.5,
+    rating_sd = 4.5,
+    oom_rank = NA_integer_,
+    prize_money = NA_real_
+  )
+  ratings <- bind_rows(ratings, unseen_rows) |>
+    arrange(desc(itg_rating)) |>
+    mutate(itg_rank = row_number())
+}
+
 cat("\n=== Top 20 Players by ITG Composite Rating (v4 Ridge BT) ===\n")
 print(
   ratings |>
@@ -329,8 +393,26 @@ r1_props <- bind_rows(lapply(seq_len(64L), function(m) {
 pairwise_64 <- wc_pairwise_matrix(draw, ratings, model = leg_model_final, max_players = 64L)
 cli_alert_success("Built Top-64 pairwise head-to-head matrix ({nrow(pairwise_64)} pairs across Bo5..Bo13).")
 
-# 9. Export all 8 ITG R2-ready parquets
-cli_h1("8. Exporting all 8 ITG R2-ready parquets")
+# 9. Hard data-quality guardrails BEFORE exporting (prevents rate-limited CI runs from corrupting R2!)
+cli_h1("8. Verifying data-quality guardrails & exporting all 8 ITG R2-ready parquets")
+top10_w_med <- stats::median((ratings |> filter(n_pro_matches >= 20L) |> slice_head(n = 10L))$w_scoring_v, na.rm = TRUE)
+max_itg_diff <- max(abs(ratings$itg_rating - ratings$avg_skill), na.rm = TRUE)
+if (nrow(all_matches) < 35000L) cli_abort("Guardrail FAILED: only {nrow(all_matches)} matches (expected >= 35,000).")
+if (nrow(visits_df) < 200000L) cli_abort("Guardrail FAILED: only {nrow(visits_df)} PBP visits (expected >= 200,000).")
+if (!isTRUE(leg_model_final$fitted) || leg_model_final$b_bt <= 0.02) {
+  cli_abort("Guardrail FAILED: leg_model_final b_bt={round(leg_model_final$b_bt, 4)} (expected > 0.02).")
+}
+if (max_itg_diff < 0.05) cli_abort("Guardrail FAILED: itg_rating collapsed to avg_skill (max diff={max_itg_diff}).")
+if (!is.finite(top10_w_med) || top10_w_med < 150) {
+  cli_abort("Guardrail FAILED: top-10 pro median w_scoring_v={round(top10_w_med, 1)} (expected >= 150).")
+}
+if (!all(draw$player_key %in% ratings$player_key)) {
+  cli_abort("Guardrail FAILED: {sum(!(draw$player_key %in% ratings$player_key))} WC draw players missing from ratings.")
+}
+cli_alert_success(
+  "All CI guardrails PASSED: {nrow(all_matches)} matches | {nrow(visits_df)} visits | b_bt={round(leg_model_final$b_bt, 4)} | max|ITG-avg|={round(max_itg_diff, 2)} | top10 med w_scoring_v={round(top10_w_med, 1)} | 128/128 WC players!"
+)
+
 export_itg_parquets(
   ratings = ratings,
   wc_sim = wc_sim,
