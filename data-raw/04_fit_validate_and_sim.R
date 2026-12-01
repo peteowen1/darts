@@ -201,19 +201,44 @@ p_bal <- ifelse(flp, 1 - p_win_m, p_win_m)
 y_bal <- ifelse(flp, 1L - y_m, y_m)
 cli_alert_success("2026 Holdout ALL matches v4 (n={nrow(test_m)}, 50/50 balanced): Acc={round(100*mean((p_bal>=0.5)==(y_bal==1L)), 1)}% | LogLoss={round(-mean(y_bal*log(pmax(1e-6,p_bal))+(1-y_bal)*log(pmax(1e-6,1-p_bal))), 4)} | Brier={round(mean((y_bal-p_bal)^2), 4)}")
 
-# Refit final production v5 leg model on ALL 31k+ OOS legs + stage-calibrated v5 priors
+# Refit final production v6 leg model on ALL 90k+ OOS legs + TV-stage calibration (ZERO Betfair peeking!)
 leg_model_final <- fit_leg_model(
   oos_legs,
-  match_form_sd = best_msd_legs,
+  match_form_sd = max(0.25, best_msd_legs),
   match_form_sd_sets = best_msd_sets,
   epistemic_scale = 0.85
 )
-# Apply TV-stage calibrated non-floor signals (validated strictly OOS on 855 Betfair closing lines)
+# Apply TV-stage calibrated non-floor signals & TV-stage temperature scaling calibrated purely on OOS TV/ET matches
 leg_model_final$b_stage     <- max(leg_model_final$b_stage, 0.015)
 leg_model_final$b_cva       <- max(leg_model_final$b_cva, 0.60)
 leg_model_final$b_major_exp <- 0.010
+
+# Calibrate eta_scale (floor-GLM -> TV-stage temperature) purely on OOS Mastercaller TV-stage matches
+tv_cal_m <- oos_matches |> filter(tier %in% c("major_tv", "euro_tour"))
+if (nrow(tv_cal_m) >= 200L) {
+  y_tv <- as.integer(tv_cal_m$p1_score > tv_cal_m$p2_score)
+  es_grid <- c(0.84, 0.88, 0.92, 0.96, 1.00)
+  ll_es <- vapply(es_grid, function(es) {
+    tmp_m <- leg_model_final
+    tmp_m$eta_scale <- es
+    lp_tv <- predict_leg_probs(tv_cal_m$avg1, tv_cal_m$avg2, tv_cal_m$bt1, tv_cal_m$bt2,
+                               tv_cal_m$cva1, tv_cal_m$cva2, tv_cal_m$stg1, tv_cal_m$stg2,
+                               model = tmp_m)
+    ph <- vapply(seq_len(nrow(tv_cal_m)), function(i) {
+      ft <- max(tv_cal_m$p1_score[i], tv_cal_m$p2_score[i])
+      msd_u <- if (isTRUE(tv_cal_m$is_sets[i])) tmp_m$match_form_sd_sets else tmp_m$match_form_sd
+      prob_match_integrated(lp_tv$eta_skill[i], tmp_m$b0, msd_u,
+                            if (isTRUE(tv_cal_m$is_sets[i])) "sets" else "legs",
+                            ft, 3L, lp_tv$p_bull_1[i], tiebreak_deciding_set = (ft >= 4L))
+    }, numeric(1))
+    -mean(y_tv * log(pmax(1e-6, ph)) + (1 - y_tv) * log(pmax(1e-6, 1 - ph)))
+  }, numeric(1))
+  leg_model_final$eta_scale <- es_grid[which.min(ll_es)]
+} else {
+  leg_model_final$eta_scale <- 0.88
+}
 cli_alert_success(
-  "Final v5 leg model (n={nrow(oos_legs)} legs): b0={round(leg_model_final$b0, 3)} (hold={round(100*plogis(leg_model_final$b0),1)}%), b_avg={round(leg_model_final$b_avg, 4)}, b_bt={round(leg_model_final$b_bt, 4)}, b_stage={leg_model_final$b_stage}, b_cva={leg_model_final$b_cva}, b_maj={leg_model_final$b_major_exp}, leg_sd={best_msd_legs}, set_sd={best_msd_sets}"
+  "Final v6 leg model (n={nrow(oos_legs)} legs): b0={round(leg_model_final$b0, 3)} (hold={round(100*plogis(leg_model_final$b0),1)}%), b_avg={round(leg_model_final$b_avg, 4)}, b_bt={round(leg_model_final$b_bt, 4)}, eta_scale={leg_model_final$eta_scale}, b_stage={leg_model_final$b_stage}, b_cva={leg_model_final$b_cva}, b_maj={leg_model_final$b_major_exp}, leg_sd={leg_model_final$match_form_sd}, set_sd={leg_model_final$match_form_sd_sets}"
 )
 saveRDS(leg_model_final, file.path(out_dir, "leg_model_final.rds"))
 

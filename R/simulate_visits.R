@@ -365,8 +365,12 @@ sim_legs_visits <- function(p1_row,
 #' @param p_bull_1 Probability Player 1 throws first in Set 1.
 #' @param n_sims Number of full match simulations (default `2000L`).
 #' @param seed Random seed.
-#' @return A list with `summary` (1-row tibble of match metrics/props) and
-#'   `scorelines` (tibble of exact set scoreline probabilities).
+#' @param sigma_180 Match-level log-rate SD for 180s overdispersion (default
+#'   `0.235`, empirically estimated from 1M+ DartConnect visits).
+#' @param tv_180_lift TV-stage 180s rate multiplier relative to floor PBP
+#'   baseline (default `1.08`).
+#' @return A list with `summary` (1-row tibble of match metrics/props),
+#'   `scorelines` (tibble of exact set scoreline probabilities), and `sims`.
 #' @export
 sim_match_visits <- function(player1,
                              player2,
@@ -376,7 +380,9 @@ sim_match_visits <- function(player1,
                              tiebreak_deciding_set = TRUE,
                              p_bull_1 = 0.5,
                              n_sims = 2000L,
-                             seed = 2027L) {
+                             seed = 2027L,
+                             sigma_180 = 0.235,
+                             tv_180_lift = 1.08) {
   set.seed(seed)
   k1 <- make_player_key(normalize_player_name(player1))
   k2 <- make_player_key(normalize_player_name(player2))
@@ -470,6 +476,22 @@ sim_match_visits <- function(player1,
     ) |>
     dplyr::arrange(dplyr::desc(prob))
 
+  # v6 match-overdispersed 180s distribution (empirically measured sigma_180 = 0.235 + TV lift)
+  mu1_180 <- mean(m180_1) * tv_180_lift
+  mu2_180 <- mean(m180_2) * tv_180_lift
+  if (sigma_180 > 0) {
+    g1 <- exp(stats::rnorm(n_sims, -0.5 * sigma_180^2, sigma_180))
+    g2 <- exp(stats::rnorm(n_sims, -0.5 * sigma_180^2, sigma_180))
+    c1_od <- stats::rpois(n_sims, pmax(0.01, mu1_180 * g1))
+    c2_od <- stats::rpois(n_sims, pmax(0.01, mu2_180 * g2))
+  } else {
+    c1_od <- m180_1
+    c2_od <- m180_2
+  }
+  p_m180_1   <- (sum(c1_od > c2_od) + 0.5) / (n_sims + 1.5)
+  p_m180_2   <- (sum(c2_od > c1_od) + 0.5) / (n_sims + 1.5)
+  p_m180_tie <- (sum(c1_od == c2_od) + 0.5) / (n_sims + 1.5)
+
   summary_row <- tibble::tibble(
     player1 = r1$player_name[1],
     player2 = r2$player_name[1],
@@ -481,9 +503,12 @@ sim_match_visits <- function(player1,
     fair_odds_2 = round(1 / (1 - p1_win_m), 3),
     exp_sets = mean(sets_1 + sets_2),
     exp_legs = mean(legs_tot),
-    exp_180_p1 = mean(m180_1),
-    exp_180_p2 = mean(m180_2),
-    exp_180_total = mean(m180_1 + m180_2),
+    exp_180_p1 = mu1_180,
+    exp_180_p2 = mu2_180,
+    exp_180_total = mu1_180 + mu2_180,
+    p_most_180_1 = p_m180_1,
+    p_most_180_2 = p_m180_2,
+    p_most_180_tie = p_m180_tie,
     exp_high_checkout = mean(max_co),
     p_ton_plus_co = mean(max_co >= 100L),
     p_nine_darter = mean(has_9d),
@@ -494,6 +519,6 @@ sim_match_visits <- function(player1,
   list(
     summary = summary_row,
     scorelines = score_tbl,
-    sims = list(p1_180s = m180_1, p2_180s = m180_2)
+    sims = list(p1_180s = c1_od, p2_180s = c2_od, p1_180s_raw = m180_1, p2_180s_raw = m180_2)
   )
 }

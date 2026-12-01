@@ -13,7 +13,9 @@ sim_match_visits(
   tiebreak_deciding_set = TRUE,
   p_bull_1 = 0.5,
   n_sims = 2000L,
-  seed = 2027L
+  seed = 2027L,
+  sigma_180 = 0.235,
+  tv_180_lift = 1.08
 )
 }
 \arguments{
@@ -32,10 +34,16 @@ sim_match_visits(
 \item{n_sims}{Number of full match simulations (default \code{2000L}).}
 
 \item{seed}{Random seed.}
+
+\item{sigma_180}{Match-level log-rate SD for 180s overdispersion (default
+\code{0.235}, empirically estimated from 1M+ DartConnect visits).}
+
+\item{tv_180_lift}{TV-stage 180s rate multiplier relative to floor PBP
+baseline (default \code{1.08}).}
 }
 \value{
-A list with \code{summary} (1-row tibble of match metrics/props) and
-\code{scorelines} (tibble of exact set scoreline probabilities).
+A list with \code{summary} (1-row tibble of match metrics/props),
+\code{scorelines} (tibble of exact set scoreline probabilities), and \code{sims}.
 }
 \description{
 Produces win probabilities, exact set scoreline distribution, expected 180s

@@ -183,16 +183,19 @@ for (i in seq_along(win_dates)) {
       sd_lo  = coalesce(sd_lo, 4.5),   sd_hi  = coalesce(sd_hi, 4.5)
     )
 
-  # Predict exact match win prob for k_lo using v5 integrated model (with epistemic rating_sd + mild stage/CVA/major_exp)
-  ep_sc <- 0.85
-  eta_per_3da <- max(0.08, leg_mod$b_avg + 0.10 * leg_mod$b_bt)
+  # Predict exact match win prob for k_lo using v6 integrated model (with eta_scale, TV leg_sd, epistemic rating_sd)
+  ep_sc <- leg_mod$epistemic_scale %||% 0.85
+  eta_sc <- leg_mod$eta_scale %||% 1.0
+  eta_per_3da <- max(0.08, leg_mod$b_avg + 0.10 * leg_mod$b_bt) * eta_sc
   p_mod <- numeric(nrow(sub_r))
   for (j in seq_len(nrow(sub_r))) {
-    eta <- leg_mod$b_avg * (sub_r$avg_lo[j] - sub_r$avg_hi[j]) +
-      leg_mod$b_bt * (sub_r$bt_lo[j] - sub_r$bt_hi[j]) +
-      0.015 * (sub_r$stg_lo[j] - sub_r$stg_hi[j]) +
-      0.60  * (sub_r$cva_lo[j] - sub_r$cva_hi[j]) +
-      0.010 * (sub_r$maj_lo[j] - sub_r$maj_hi[j])
+    eta <- eta_sc * (
+      leg_mod$b_avg * (sub_r$avg_lo[j] - sub_r$avg_hi[j]) +
+        leg_mod$b_bt * (sub_r$bt_lo[j] - sub_r$bt_hi[j]) +
+        0.015 * (sub_r$stg_lo[j] - sub_r$stg_hi[j]) +
+        0.60  * (sub_r$cva_lo[j] - sub_r$cva_hi[j]) +
+        0.010 * (sub_r$maj_lo[j] - sub_r$maj_hi[j])
+    )
     fsd_base <- if (isTRUE(sub_r$is_sets[j])) leg_mod$match_form_sd_sets else leg_mod$match_form_sd
     fsd_tot <- sqrt(fsd_base^2 + (ep_sc * eta_per_3da)^2 * (sub_r$sd_lo[j]^2 + sub_r$sd_hi[j]^2))
     ft <- max(3L, as.integer(sub_r$first_to[j]))
