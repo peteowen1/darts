@@ -24,3 +24,24 @@ test_that("bf_parse_market_bz2 extracts pre-off closing LTP and ignores in-play 
   # Non-darts eventTypeId must be skipped cleanly
   expect_null(bf_parse_market_bz2(tf, event_type_id = "7522"))
 })
+
+test_that("bf_parse_market_bz2 parses ASIAN_HANDICAP_DOUBLE_LINE multi-line pairs cleanly", {
+  tf <- tempfile(fileext = ".bz2")
+  on.exit(unlink(tf), add = TRUE)
+
+  lines <- c(
+    '{"op":"mcm","pt":1000,"mc":[{"id":"1.888888","marketDefinition":{"eventId":"33002","eventTypeId":"3503","eventName":"Player A v Player B","bettingType":"ASIAN_HANDICAP_DOUBLE_LINE","marketType":"HANDICAP","name":"Handicap","marketTime":"2025-12-20T20:00:00.000Z","inPlay":false,"status":"OPEN","runners":[{"id":10,"hc":-1.5,"name":"Player A","status":"ACTIVE"},{"id":20,"hc":1.5,"name":"Player B","status":"ACTIVE"},{"id":10,"hc":1.5,"name":"Player A","status":"ACTIVE"},{"id":20,"hc":-1.5,"name":"Player B","status":"ACTIVE"}]},"rc":[{"id":10,"hc":-1.5,"ltp":1.90},{"id":20,"hc":1.5,"ltp":2.00}]}]}',
+    '{"op":"mcm","pt":2000,"mc":[{"id":"1.888888","marketDefinition":{"eventId":"33002","eventTypeId":"3503","inPlay":true,"status":"CLOSED","runners":[{"id":10,"hc":-1.5,"name":"Player A","status":"WINNER"},{"id":20,"hc":1.5,"name":"Player B","status":"LOSER"},{"id":10,"hc":1.5,"name":"Player A","status":"WINNER"},{"id":20,"hc":-1.5,"name":"Player B","status":"LOSER"}]}}]}'
+  )
+  con <- bzfile(tf, open = "wt")
+  writeLines(lines, con)
+  close(con)
+
+  res <- bf_parse_market_bz2(tf, event_type_id = "3503")
+  expect_equal(nrow(res), 4L)
+  priced <- res[!is.na(res$closing_fair_p), ]
+  expect_equal(nrow(priced), 2L)
+  expect_equal(priced$handicap, c(-1.5, 1.5))
+  expect_equal(sum(priced$closing_fair_p), 1, tolerance = 1e-9)
+  expect_equal(priced$won, c(1L, 0L))
+})
