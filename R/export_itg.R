@@ -13,7 +13,13 @@ sanitize_for_itg <- function(df) {
   for (nm in names(df)) {
     col <- df[[nm]]
     if (inherits(col, "integer64")) {
-      df[[nm]] <- as.double(col)
+      col <- as.double(col)
+      col[is.nan(col) | is.infinite(col)] <- NA_real_
+      df[[nm]] <- col
+    } else if (is.double(col)) {
+      bad <- is.nan(col) | is.infinite(col)
+      if (any(bad)) col[bad] <- NA_real_
+      df[[nm]] <- col
     } else if (inherits(col, "Date")) {
       df[[nm]] <- format(col, "%Y-%m-%d")
     } else if (inherits(col, "POSIXt")) {

@@ -109,35 +109,42 @@ for (i in seq_along(win_dates)) {
       k_lo = player_key, avg_lo = avg_skill, bt_lo = bt_theta, bt3_lo = bt_3da_equiv,
       itg_lo = itg_rating, cva_lo = finishing_cva, stg_lo = stage_delta,
       a90_lo = avg_90d, a365_lo = avg_365d, n_lo = n_matches, nmaj_lo = n_major_matches,
-      sd_lo = rating_sd
+      maj_lo = major_exp, sd_lo = rating_sd
     ), by = "k_lo") |>
     left_join(rat |> select(
       k_hi = player_key, avg_hi = avg_skill, bt_hi = bt_theta, bt3_hi = bt_3da_equiv,
       itg_hi = itg_rating, cva_hi = finishing_cva, stg_hi = stage_delta,
       a90_hi = avg_90d, a365_hi = avg_365d, n_hi = n_matches, nmaj_hi = n_major_matches,
-      sd_hi = rating_sd
+      maj_hi = major_exp, sd_hi = rating_sd
     ), by = "k_hi") |>
     mutate(
-      avg_lo = coalesce(avg_lo, 79.5), avg_hi = coalesce(avg_hi, 79.5),
-      bt_lo  = coalesce(bt_lo, -0.70), bt_hi  = coalesce(bt_hi, -0.70),
-      bt3_lo = coalesce(bt3_lo, 79.5), bt3_hi = coalesce(bt3_hi, 79.5),
-      itg_lo = coalesce(itg_lo, 79.5), itg_hi = coalesce(itg_hi, 79.5),
+      avg_lo = coalesce(avg_lo, 83.0), avg_hi = coalesce(avg_hi, 83.0),
+      bt_lo  = coalesce(bt_lo, -0.35), bt_hi  = coalesce(bt_hi, -0.35),
+      bt3_lo = coalesce(bt3_lo, 83.0), bt3_hi = coalesce(bt3_hi, 83.0),
+      itg_lo = coalesce(itg_lo, 83.0), itg_hi = coalesce(itg_hi, 83.0),
       cva_lo = coalesce(cva_lo, 0),    cva_hi = coalesce(cva_hi, 0),
       stg_lo = coalesce(stg_lo, 0),    stg_hi = coalesce(stg_hi, 0),
       n_lo   = coalesce(n_lo, 0L),     n_hi   = coalesce(n_hi, 0L),
       nmaj_lo = coalesce(nmaj_lo, 0L), nmaj_hi = coalesce(nmaj_hi, 0L),
+      maj_lo = coalesce(maj_lo, 0),    maj_hi = coalesce(maj_hi, 0),
       sd_lo  = coalesce(sd_lo, 4.5),   sd_hi  = coalesce(sd_hi, 4.5)
     )
 
-  # Predict exact match win prob for k_lo using v4 integrated model
+  # Predict exact match win prob for k_lo using v5 integrated model (with epistemic rating_sd + mild stage/CVA/major_exp)
+  ep_sc <- 0.85
+  eta_per_3da <- max(0.08, leg_mod$b_avg + 0.10 * leg_mod$b_bt)
   p_mod <- numeric(nrow(sub_r))
   for (j in seq_len(nrow(sub_r))) {
     eta <- leg_mod$b_avg * (sub_r$avg_lo[j] - sub_r$avg_hi[j]) +
-      leg_mod$b_bt * (sub_r$bt_lo[j] - sub_r$bt_hi[j])
-    fsd <- if (isTRUE(sub_r$is_sets[j])) leg_mod$match_form_sd_sets else leg_mod$match_form_sd
+      leg_mod$b_bt * (sub_r$bt_lo[j] - sub_r$bt_hi[j]) +
+      0.015 * (sub_r$stg_lo[j] - sub_r$stg_hi[j]) +
+      0.60  * (sub_r$cva_lo[j] - sub_r$cva_hi[j]) +
+      0.010 * (sub_r$maj_lo[j] - sub_r$maj_hi[j])
+    fsd_base <- if (isTRUE(sub_r$is_sets[j])) leg_mod$match_form_sd_sets else leg_mod$match_form_sd
+    fsd_tot <- sqrt(fsd_base^2 + (ep_sc * eta_per_3da)^2 * (sub_r$sd_lo[j]^2 + sub_r$sd_hi[j]^2))
     ft <- max(3L, as.integer(sub_r$first_to[j]))
     p_mod[j] <- prob_match_integrated(
-      b0 = leg_mod$b0, eta_skill = eta, match_form_sd = fsd,
+      b0 = leg_mod$b0, eta_skill = eta, match_form_sd = fsd_tot,
       format = if (isTRUE(sub_r$is_sets[j])) "sets" else "legs",
       first_to = ft, first_to_legs = 3L,
       tiebreak_deciding_set = (isTRUE(sub_r$is_sets[j]) && ft >= 4L)

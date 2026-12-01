@@ -34,12 +34,12 @@ simulate_wc_bracket <- function(draw,
                                 model = fit_leg_model(),
                                 format_tbl = wc_format_2027(),
                                 n_sims = 50000L,
-                                uncertainty_scale = 0.65,
+                                uncertainty_scale = 0.85,
                                 completed_results = NULL,
                                 seed = 2027L,
-                                default_avg = 79.5,
-                                default_bt = -0.70,
-                                default_sd = 3.5) {
+                                default_avg = 83.0,
+                                default_bt = -0.35,
+                                default_sd = 4.5) {
   if (nrow(draw) != 128L) {
     cli::cli_abort("Expected 128-row draw tibble, got {nrow(draw)}.")
   }
@@ -49,13 +49,16 @@ simulate_wc_bracket <- function(draw,
   # Ensure optional columns exist in ratings
   if (!("stage_delta" %in% names(ratings))) ratings$stage_delta <- 0
   if (!("bt_theta" %in% names(ratings))) ratings$bt_theta <- (ratings$itg_rating - 88) * 0.10
+  if (!("major_exp" %in% names(ratings))) {
+    ratings$major_exp <- if ("n_major_matches" %in% names(ratings)) log1p(dplyr::coalesce(ratings$n_major_matches, 0)) else 0
+  }
 
   dr <- draw |>
     dplyr::arrange(slot) |>
     dplyr::left_join(
       ratings |>
         dplyr::select(player_key, itg_rating, rating_sd, bt_theta, elo, avg_skill,
-                      scoring_skill, finishing_cva, stage_delta, n_matches, eff_legs_total),
+                      scoring_skill, finishing_cva, stage_delta, major_exp, n_matches, eff_legs_total),
       by = "player_key"
     ) |>
     dplyr::mutate(
@@ -64,16 +67,19 @@ simulate_wc_bracket <- function(draw,
       itg_rating = dplyr::coalesce(itg_rating, default_avg),
       rating_sd = dplyr::coalesce(rating_sd, default_sd),
       bt_theta = dplyr::coalesce(bt_theta, default_bt),
-      elo = dplyr::coalesce(elo, 1240),
+      elo = dplyr::coalesce(elo, 1340),
       finishing_cva = dplyr::coalesce(finishing_cva, 0),
-      stage_delta = dplyr::coalesce(stage_delta, 0)
+      stage_delta = dplyr::coalesce(stage_delta, 0),
+      major_exp = dplyr::coalesce(major_exp, 0)
     )
 
   # Pre-compute each player's baseline leg-logit skill contribution
+  b_maj <- model$b_major_exp %||% 0
   base_eta <- model$b_avg * dr$avg_skill +
     model$b_bt * dr$bt_theta +
     model$b_cva * dr$finishing_cva +
-    model$b_stage * dr$stage_delta
+    model$b_stage * dr$stage_delta +
+    b_maj * dr$major_exp
 
   # Tournament-week + epistemic skill draw on leg-logit scale
   eta_per_3da <- max(0.08, model$b_avg + 0.10 * model$b_bt)
@@ -175,6 +181,7 @@ simulate_wc_bracket <- function(draw,
       dr$bt_theta[i1], dr$bt_theta[i2],
       dr$finishing_cva[i1], dr$finishing_cva[i2],
       dr$stage_delta[i1], dr$stage_delta[i2],
+      dr$major_exp[i1], dr$major_exp[i2],
       model = model
     )
     # Include both tournament epistemic SD and R1 set match_form_sd
@@ -240,18 +247,24 @@ wc_pairwise_matrix <- function(draw_or_players,
                                max_players = 32L) {
   if (!("stage_delta" %in% names(ratings))) ratings$stage_delta <- 0
   if (!("bt_theta" %in% names(ratings))) ratings$bt_theta <- (ratings$itg_rating - 88) * 0.10
+  if (!("major_exp" %in% names(ratings))) {
+    ratings$major_exp <- if ("n_major_matches" %in% names(ratings)) log1p(dplyr::coalesce(ratings$n_major_matches, 0)) else 0
+  }
+  if (!("rating_sd" %in% names(ratings))) ratings$rating_sd <- 1.5
   pl <- draw_or_players |>
     dplyr::distinct(player_key, .keep_all = TRUE) |>
     dplyr::left_join(
-      ratings |> dplyr::select(player_key, itg_rating, avg_skill, bt_theta, finishing_cva, stage_delta),
+      ratings |> dplyr::select(player_key, itg_rating, avg_skill, bt_theta, finishing_cva, stage_delta, major_exp, rating_sd),
       by = "player_key"
     ) |>
     dplyr::mutate(
-      avg_skill = dplyr::coalesce(avg_skill, 79.5),
+      avg_skill = dplyr::coalesce(avg_skill, 83.0),
       itg_rating = dplyr::coalesce(itg_rating, avg_skill),
-      bt_theta = dplyr::coalesce(bt_theta, -0.70),
+      bt_theta = dplyr::coalesce(bt_theta, -0.35),
       finishing_cva = dplyr::coalesce(finishing_cva, 0),
-      stage_delta = dplyr::coalesce(stage_delta, 0)
+      stage_delta = dplyr::coalesce(stage_delta, 0),
+      major_exp = dplyr::coalesce(major_exp, 0),
+      rating_sd = dplyr::coalesce(rating_sd, 4.5)
     ) |>
     dplyr::arrange(dplyr::desc(itg_rating)) |>
     dplyr::slice_head(n = as.integer(max_players))
@@ -262,6 +275,8 @@ wc_pairwise_matrix <- function(draw_or_players,
 
   msd <- model$match_form_sd %||% 0
   msd_sets <- model$match_form_sd_sets %||% msd
+  ep_sc <- model$epistemic_scale %||% 0.85
+  eta_per_3da <- max(0.08, model$b_avg + 0.10 * model$b_bt)
 
   rows <- lapply(seq_len(nrow(pairs)), function(idx) {
     i <- pairs$i[idx]; j <- pairs$j[idx]
@@ -270,13 +285,15 @@ wc_pairwise_matrix <- function(draw_or_players,
       pl$bt_theta[i], pl$bt_theta[j],
       pl$finishing_cva[i], pl$finishing_cva[j],
       pl$stage_delta[i], pl$stage_delta[j],
+      pl$major_exp[i], pl$major_exp[j],
       model = model
     )
-    p5  <- prob_match_integrated(lp$eta_skill, model$b0, msd_sets, "sets", 3L, 3L, lp$p_bull_1, FALSE)
-    p7  <- prob_match_integrated(lp$eta_skill, model$b0, msd_sets, "sets", 4L, 3L, lp$p_bull_1, TRUE)
-    p9  <- prob_match_integrated(lp$eta_skill, model$b0, msd_sets, "sets", 5L, 3L, lp$p_bull_1, TRUE)
-    p11 <- prob_match_integrated(lp$eta_skill, model$b0, msd_sets, "sets", 6L, 3L, lp$p_bull_1, TRUE)
-    p13 <- prob_match_integrated(lp$eta_skill, model$b0, msd_sets, "sets", 7L, 3L, lp$p_bull_1, TRUE)
+    tot_sd <- sqrt(msd_sets^2 + (ep_sc * eta_per_3da)^2 * (pl$rating_sd[i]^2 + pl$rating_sd[j]^2))
+    p5  <- prob_match_integrated(lp$eta_skill, model$b0, tot_sd, "sets", 3L, 3L, lp$p_bull_1, FALSE)
+    p7  <- prob_match_integrated(lp$eta_skill, model$b0, tot_sd, "sets", 4L, 3L, lp$p_bull_1, TRUE)
+    p9  <- prob_match_integrated(lp$eta_skill, model$b0, tot_sd, "sets", 5L, 3L, lp$p_bull_1, TRUE)
+    p11 <- prob_match_integrated(lp$eta_skill, model$b0, tot_sd, "sets", 6L, 3L, lp$p_bull_1, TRUE)
+    p13 <- prob_match_integrated(lp$eta_skill, model$b0, tot_sd, "sets", 7L, 3L, lp$p_bull_1, TRUE)
 
     tibble::tibble(
       p1_key = pl$player_key[i], p1_name = pl$player_name[i],

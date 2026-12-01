@@ -59,12 +59,13 @@ compute_darts_bt <- function(matches,
   )
   tier_mu_lut <- c(
     major_tv = 0.20, euro_tour = 0.15, players_championship = 0.05,
-    qualifier = -0.35, challenge_tour = -0.45, development_tour = -0.60,
-    womens_series = -0.80, regional = -0.70, other = -0.55
+    qualifier = -0.25, challenge_tour = -0.40, development_tour = -0.55,
+    womens_series = -0.75, regional = -0.45, other = -0.50
   )
 
   days_ago <- pmax(0, as.numeric(as_of_date - df$match_date))
-  time_w <- 0.5^(days_ago / half_life_days)
+  time_w <- 0.35 * 0.5^(days_ago / (0.30 * half_life_days)) +
+    0.65 * 0.5^(days_ago / (1.20 * half_life_days))
   is_s <- if ("is_sets" %in% names(df)) as.logical(df$is_sets) else rep(FALSE, n_m)
   tot_u <- as.numeric(df$p1_score + df$p2_score)
   eff_n <- ifelse(is_s, pmin(22, tot_u * 2.2), pmin(14, tot_u * 0.75))
@@ -87,7 +88,7 @@ compute_darts_bt <- function(matches,
   mu_raw <- numeric(n_p)
   mu_raw[as.integer(rownames(rs_num))] <- as.numeric(rs_num) / pmax(1e-9, as.numeric(rs_den))
   pro_trust <- pmin(1, pro_cnt / 12)
-  mu0 <- pro_trust * mu_raw + (1 - pro_trust) * pmin(mu_raw, -0.45)
+  mu0 <- pro_trust * mu_raw + (1 - pro_trust) * pmin(mu_raw, -0.30)
 
   X <- Matrix::sparseMatrix(
     i = c(seq_len(n_m), seq_len(n_m)),
@@ -316,7 +317,9 @@ estimate_player_ratings <- function(matches,
     dplyr::filter(!is.na(player_key), nzchar(player_key)) |>
     dplyr::mutate(
       days_ago = pmax(0, as.numeric(as_of_date - match_date)),
-      time_w = 0.5^(days_ago / half_life_days),
+      # v5 two-horizon decay: 35% fast form (~45d) + 65% structural baseline (~180d)
+      time_w = 0.35 * 0.5^(days_ago / (0.30 * half_life_days)) +
+        0.65 * 0.5^(days_ago / (1.20 * half_life_days)),
       approx_legs = dplyr::if_else(is_sets, (score_for + score_against) * 4.0, score_for + score_against),
       approx_legs = pmax(1, dplyr::coalesce(approx_legs, 6)),
       s_w = dplyr::coalesce(unname(stage_w[tier]), 0.70),
@@ -374,7 +377,7 @@ estimate_player_ratings <- function(matches,
   avg_summary[, `:=`(
     pro_trust = pmin(1, n_pro_matches / 15),
     player_prior_3da = pmin(1, n_pro_matches / 15) * raw_tier_prior +
-      (1 - pmin(1, n_pro_matches / 15)) * pmin(raw_tier_prior, 82.0)
+      (1 - pmin(1, n_pro_matches / 15)) * pmin(raw_tier_prior, 83.5)
   )]
   avg_summary[, `:=`(
     avg_skill = data.table::fifelse(
@@ -403,7 +406,8 @@ estimate_player_ratings <- function(matches,
     }
     pbp_dt <- pbp_dt[!is.na(match_date) & match_date <= as_of_date]
     pbp_dt[, days_ago := pmax(0, as.numeric(as_of_date - match_date))]
-    pbp_dt[, time_w := 0.5^(days_ago / half_life_days)]
+    pbp_dt[, time_w := 0.35 * 0.5^(days_ago / (0.30 * half_life_days)) +
+             0.65 * 0.5^(days_ago / (1.20 * half_life_days))]
 
     pbp_sum <- pbp_dt[, .(
       pbp_matches = .N,
@@ -421,8 +425,8 @@ estimate_player_ratings <- function(matches,
       w_holds = if ("holds" %in% names(.SD)) sum(time_w * holds, na.rm = TRUE) else 0,
       w_legs_rec = if ("legs_received" %in% names(.SD)) sum(time_w * legs_received, na.rm = TRUE) else 0,
       w_breaks = if ("breaks" %in% names(.SD)) sum(time_w * breaks, na.rm = TRUE) else 0,
-      pbp_scoring_sd = mean(scoring_sd, na.rm = TRUE),
-      avg_co_darts = mean(avg_co_darts, na.rm = TRUE)
+      pbp_scoring_sd = if (any(!is.na(scoring_sd))) mean(scoring_sd, na.rm = TRUE) else NA_real_,
+      avg_co_darts = if (any(!is.na(avg_co_darts))) mean(avg_co_darts, na.rm = TRUE) else NA_real_
     ), by = player_key]
 
     # Skill-conditioned Empirical Bayes priors anchored to each player's avg_skill
@@ -537,16 +541,20 @@ estimate_player_ratings <- function(matches,
   }
 
   # Single-source-of-truth composite ITG rating (on 3DA-equivalent scale)
+  major_exp_vec <- log1p(dplyr::coalesce(ratings$n_major_matches, 0))
   if (!is.null(leg_model) && isTRUE(leg_model$fitted) && (leg_model$b_avg + leg_model$b_bt) > 0) {
     bt_per_3da <- if (!is.null(lm_bt_to_3da)) 1 / max(1e-3, as.numeric(stats::coef(lm_bt_to_3da)[["bt_theta"]])) else 0.10
     w_a <- max(0, leg_model$b_avg)
     w_b <- max(0, leg_model$b_bt) * bt_per_3da
-    w_c <- max(0, leg_model$b_cva)
-    w_s <- max(0, leg_model$b_stage)
+    w_c <- max(0, leg_model$b_cva %||% 0)
+    w_s <- max(0, leg_model$b_stage %||% 0)
+    w_m <- max(0, leg_model$b_major_exp %||% 0)
     tot_w <- max(1e-6, w_a + w_b)
+    # Center major_exp around median active pro (~log1p(10) = 2.4) so 3DA scale stays anchored
     itg_raw <- (w_a * ratings$avg_skill + w_b * bt_3da_equiv +
                   w_c * dplyr::coalesce(ratings$finishing_cva, 0) +
-                  w_s * dplyr::coalesce(ratings$stage_delta, 0)) / tot_w
+                  w_s * dplyr::coalesce(ratings$stage_delta, 0) +
+                  w_m * (major_exp_vec - 2.4)) / tot_w
   } else {
     itg_raw <- 0.50 * ratings$avg_skill + 0.50 * bt_3da_equiv
   }
@@ -556,6 +564,7 @@ estimate_player_ratings <- function(matches,
       finishing_cva = dplyr::coalesce(finishing_cva, 0),
       scoring_skill = dplyr::coalesce(scoring_skill, avg_skill + 4.0),
       first9_skill = dplyr::coalesce(first9_skill, avg_skill + 5.0),
+      major_exp = major_exp_vec,
       bt_3da_equiv = bt_3da_equiv,
       elo_3da_equiv = elo_3da_equiv,
       itg_rating = as.numeric(itg_raw),
@@ -568,8 +577,8 @@ estimate_player_ratings <- function(matches,
 #' Fit an orthogonal logistic leg-outcome model on historical leg PBP
 #'
 #' Models `logit(P(starter wins leg)) = b0 + b_avg * d_avg + b_bt * d_bt +
-#' b_cva * d_cva + b_stage * d_stage` directly on non-collinear raw skill
-#' differentials (using time-decayed Ridge Bradley-Terry `d_bt`!).
+#' b_cva * d_cva + b_stage * d_stage + b_major_exp * d_major_exp` directly on
+#' non-collinear raw skill differentials (using time-decayed Ridge Bradley-Terry).
 #'
 #' @param leg_data Optional tibble of legs with `starter_won` (0/1) and
 #'   strictly pre-match differences `d_avg`, `d_bt`, `d_cva`, `d_stage`.
@@ -577,9 +586,12 @@ estimate_player_ratings <- function(matches,
 #' @param default_b_bt Default slope on `bt_theta` difference (~0.55).
 #' @param default_b_cva Default slope on `finishing_cva` difference (~0.0).
 #' @param default_b_stage Default slope on `stage_delta` difference (~0.0).
+#' @param default_b_major_exp Default slope on `log1p(n_major_matches)` difference (~0.0).
 #' @param base_hold_logit Default intercept (`logit(0.60) = 0.405`).
 #' @param match_form_sd Match-day random form SD on leg-logit scale (legs).
 #' @param match_form_sd_sets Match-day random form SD on leg-logit scale (WC sets).
+#' @param epistemic_scale Multiplier converting player `rating_sd` (in 3DA pts)
+#'   into match-level epistemic logit SD (default `0.85`).
 #' @return A list of class `"darts_leg_model"`.
 #' @export
 fit_leg_model <- function(leg_data = NULL,
@@ -587,9 +599,11 @@ fit_leg_model <- function(leg_data = NULL,
                           default_b_bt = 0.55,
                           default_b_cva = 0.0,
                           default_b_stage = 0.0,
+                          default_b_major_exp = 0.0,
                           base_hold_logit = DARTS_DEFAULTS$base_hold_logit,
                           match_form_sd = 0.35,
-                          match_form_sd_sets = 0.35) {
+                          match_form_sd_sets = 0.35,
+                          epistemic_scale = 0.85) {
   if (!is.null(leg_data) && nrow(leg_data) >= 500L) {
     fit <- stats::glm(
       starter_won ~ d_avg + d_bt + d_cva + d_stage,
@@ -605,8 +619,10 @@ fit_leg_model <- function(leg_data = NULL,
         b_bt = max(0, unname(cf[["d_bt"]])),
         b_cva = max(0, unname(cf[["d_cva"]])),
         b_stage = max(0, unname(cf[["d_stage"]])),
+        b_major_exp = max(0, default_b_major_exp),
         match_form_sd = match_form_sd,
         match_form_sd_sets = match_form_sd_sets,
+        epistemic_scale = epistemic_scale,
         n_obs = nrow(leg_data),
         fitted = TRUE,
         glm = fit
@@ -622,8 +638,10 @@ fit_leg_model <- function(leg_data = NULL,
       b_bt = default_b_bt,
       b_cva = default_b_cva,
       b_stage = default_b_stage,
+      b_major_exp = max(0, default_b_major_exp),
       match_form_sd = match_form_sd,
       match_form_sd_sets = match_form_sd_sets,
+      epistemic_scale = epistemic_scale,
       n_obs = 0L,
       fitted = FALSE,
       glm = NULL
@@ -638,6 +656,7 @@ fit_leg_model <- function(leg_data = NULL,
 #' @param p1_bt,p2_bt Optional numeric vectors of `bt_theta` (Ridge Bradley-Terry).
 #' @param p1_cva,p2_cva Optional numeric vectors of `finishing_cva`.
 #' @param p1_stage,p2_stage Optional numeric vectors of `stage_delta`.
+#' @param p1_major_exp,p2_major_exp Optional numeric vectors of `log1p(n_major_matches)`.
 #' @param model A `"darts_leg_model"` object from [fit_leg_model()].
 #' @param form_shock Optional numeric vector of match-day form shock on leg-logit scale.
 #' @param bull_slope Log-odds slope for bull-off advantage per unit leg-logit edge.
@@ -651,6 +670,8 @@ predict_leg_probs <- function(p1_avg,
                               p2_cva = NULL,
                               p1_stage = NULL,
                               p2_stage = NULL,
+                              p1_major_exp = NULL,
+                              p2_major_exp = NULL,
                               model = fit_leg_model(),
                               form_shock = 0,
                               bull_slope = 0.22) {
@@ -658,9 +679,11 @@ predict_leg_probs <- function(p1_avg,
   d_bt  <- if (!is.null(p1_bt) && !is.null(p2_bt)) (p1_bt - p2_bt) else 0
   d_cva <- if (!is.null(p1_cva) && !is.null(p2_cva)) (p1_cva - p2_cva) else 0
   d_stg <- if (!is.null(p1_stage) && !is.null(p2_stage)) (p1_stage - p2_stage) else 0
+  d_maj <- if (!is.null(p1_major_exp) && !is.null(p2_major_exp)) (p1_major_exp - p2_major_exp) else 0
 
+  b_maj <- model$b_major_exp %||% 0
   eta_skill <- model$b_avg * d_avg + model$b_bt * d_bt +
-    model$b_cva * d_cva + model$b_stage * d_stg + form_shock
+    model$b_cva * d_cva + model$b_stage * d_stg + b_maj * d_maj + form_shock
 
   p_hold_1 <- stats::plogis(model$b0 + eta_skill)
   p_hold_2 <- stats::plogis(model$b0 - eta_skill)
@@ -669,7 +692,7 @@ predict_leg_probs <- function(p1_avg,
   list(p_hold_1 = p_hold_1, p_hold_2 = p_hold_2, p_bull_1 = p_bull_1, eta_skill = eta_skill)
 }
 
-#' Predict exact (form-variance integrated) match win probability between two players
+#' Predict exact (form + epistemic variance integrated) match win probability
 #'
 #' @param player1,player2 Character player names.
 #' @param ratings Tibble from [estimate_player_ratings()].
@@ -678,7 +701,9 @@ predict_leg_probs <- function(p1_avg,
 #' @param first_to_legs Legs per set (only used when `format = "sets"`, default `3L`).
 #' @param tiebreak_deciding_set Logical; deciding-set tie-break rule.
 #' @param model `"darts_leg_model"` from [fit_leg_model()].
-#' @param default_avg Fallback `avg_skill` if a player is unseen.
+#' @param default_avg Fallback `avg_skill` if a player is unseen (default `84.5`).
+#' @param default_bt Fallback `bt_theta` if a player is unseen (default `-0.25`).
+#' @param default_sd Fallback `rating_sd` if a player is unseen (default `4.5`).
 #' @return A 1-row tibble with ratings, hold probabilities, `p_win_1`, `p_win_2`,
 #'   `fair_odds_1`, `fair_odds_2`.
 #' @export
@@ -690,7 +715,9 @@ predict_match <- function(player1,
                           first_to_legs = 3L,
                           tiebreak_deciding_set = TRUE,
                           model = fit_leg_model(),
-                          default_avg = 80.0) {
+                          default_avg = 83.0,
+                          default_bt = -0.35,
+                          default_sd = 4.5) {
   format <- match.arg(format)
   k1 <- make_player_key(normalize_player_name(player1))
   k2 <- make_player_key(normalize_player_name(player2))
@@ -700,22 +727,29 @@ predict_match <- function(player1,
 
   avg1 <- if (nrow(r1) > 0L && !is.na(r1$avg_skill[1])) r1$avg_skill[1] else default_avg
   avg2 <- if (nrow(r2) > 0L && !is.na(r2$avg_skill[1])) r2$avg_skill[1] else default_avg
-  bt1  <- if (nrow(r1) > 0L && "bt_theta" %in% names(r1) && !is.na(r1$bt_theta[1])) r1$bt_theta[1] else -0.65
-  bt2  <- if (nrow(r2) > 0L && "bt_theta" %in% names(r2) && !is.na(r2$bt_theta[1])) r2$bt_theta[1] else -0.65
+  bt1  <- if (nrow(r1) > 0L && "bt_theta" %in% names(r1) && !is.na(r1$bt_theta[1])) r1$bt_theta[1] else default_bt
+  bt2  <- if (nrow(r2) > 0L && "bt_theta" %in% names(r2) && !is.na(r2$bt_theta[1])) r2$bt_theta[1] else default_bt
   cva1 <- if (nrow(r1) > 0L && !is.na(r1$finishing_cva[1])) r1$finishing_cva[1] else 0
   cva2 <- if (nrow(r2) > 0L && !is.na(r2$finishing_cva[1])) r2$finishing_cva[1] else 0
   stg1 <- if (nrow(r1) > 0L && "stage_delta" %in% names(r1) && !is.na(r1$stage_delta[1])) r1$stage_delta[1] else 0
   stg2 <- if (nrow(r2) > 0L && "stage_delta" %in% names(r2) && !is.na(r2$stage_delta[1])) r2$stage_delta[1] else 0
+  maj1 <- if (nrow(r1) > 0L && "major_exp" %in% names(r1) && !is.na(r1$major_exp[1])) r1$major_exp[1] else 0
+  maj2 <- if (nrow(r2) > 0L && "major_exp" %in% names(r2) && !is.na(r2$major_exp[1])) r2$major_exp[1] else 0
+  sd1  <- if (nrow(r1) > 0L && "rating_sd" %in% names(r1) && !is.na(r1$rating_sd[1])) r1$rating_sd[1] else default_sd
+  sd2  <- if (nrow(r2) > 0L && "rating_sd" %in% names(r2) && !is.na(r2$rating_sd[1])) r2$rating_sd[1] else default_sd
   itg1 <- if (nrow(r1) > 0L && !is.na(r1$itg_rating[1])) r1$itg_rating[1] else default_avg
   itg2 <- if (nrow(r2) > 0L && !is.na(r2$itg_rating[1])) r2$itg_rating[1] else default_avg
 
-  lp0 <- predict_leg_probs(avg1, avg2, bt1, bt2, cva1, cva2, stg1, stg2, model = model)
-  msd <- if (format == "sets") (model$match_form_sd_sets %||% model$match_form_sd %||% 0) else (model$match_form_sd %||% 0)
+  lp0 <- predict_leg_probs(avg1, avg2, bt1, bt2, cva1, cva2, stg1, stg2, maj1, maj2, model = model)
+  msd_base <- if (format == "sets") (model$match_form_sd_sets %||% model$match_form_sd %||% 0) else (model$match_form_sd %||% 0)
+  ep_sc <- model$epistemic_scale %||% 0.85
+  eta_per_3da <- max(0.08, model$b_avg + 0.10 * model$b_bt)
+  msd_tot <- sqrt(msd_base^2 + (ep_sc * eta_per_3da)^2 * (sd1^2 + sd2^2))
 
   p1 <- prob_match_integrated(
     eta_skill = lp0$eta_skill,
     b0 = model$b0,
-    match_form_sd = msd,
+    match_form_sd = msd_tot,
     format = format,
     first_to = as.integer(first_to),
     first_to_legs = as.integer(first_to_legs),

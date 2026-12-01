@@ -10,9 +10,11 @@ fit_leg_model(
   default_b_bt = 0.55,
   default_b_cva = 0,
   default_b_stage = 0,
+  default_b_major_exp = 0,
   base_hold_logit = DARTS_DEFAULTS$base_hold_logit,
   match_form_sd = 0.35,
-  match_form_sd_sets = 0.35
+  match_form_sd_sets = 0.35,
+  epistemic_scale = 0.85
 )
 }
 \arguments{
@@ -27,16 +29,21 @@ strictly pre-match differences \code{d_avg}, \code{d_bt}, \code{d_cva}, \code{d_
 
 \item{default_b_stage}{Default slope on \code{stage_delta} difference (~0.0).}
 
+\item{default_b_major_exp}{Default slope on \code{log1p(n_major_matches)} difference (~0.0).}
+
 \item{base_hold_logit}{Default intercept (\code{logit(0.60) = 0.405}).}
 
 \item{match_form_sd}{Match-day random form SD on leg-logit scale (legs).}
 
 \item{match_form_sd_sets}{Match-day random form SD on leg-logit scale (WC sets).}
+
+\item{epistemic_scale}{Multiplier converting player \code{rating_sd} (in 3DA pts)
+into match-level epistemic logit SD (default \code{0.85}).}
 }
 \value{
 A list of class \code{"darts_leg_model"}.
 }
 \description{
-Models \verb{logit(P(starter wins leg)) = b0 + b_avg * d_avg + b_bt * d_bt + b_cva * d_cva + b_stage * d_stage} directly on non-collinear raw skill
-differentials (using time-decayed Ridge Bradley-Terry \code{d_bt}!).
+Models \verb{logit(P(starter wins leg)) = b0 + b_avg * d_avg + b_bt * d_bt + b_cva * d_cva + b_stage * d_stage + b_major_exp * d_major_exp} directly on
+non-collinear raw skill differentials (using time-decayed Ridge Bradley-Terry).
 }
