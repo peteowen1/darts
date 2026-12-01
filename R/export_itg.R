@@ -1,0 +1,79 @@
+#' Export ITG / Cloudflare R2 Parquet Tables
+#'
+#' Writes clean, JS/hyparquet-safe parquet files (strict `int32` / `double` /
+#' `utf8` types — avoiding accidental `int64` BigInt issues in Observable JS).
+#'
+#' @name export-itg
+NULL
+
+#' Coerce a data frame to hyparquet-safe Arrow types (no int64)
+#' @keywords internal
+sanitize_for_itg <- function(df) {
+  df <- tibble::as_tibble(df)
+  for (nm in names(df)) {
+    col <- df[[nm]]
+    if (inherits(col, "integer64")) {
+      df[[nm]] <- as.double(col)
+    } else if (inherits(col, "Date")) {
+      df[[nm]] <- format(col, "%Y-%m-%d")
+    } else if (inherits(col, "POSIXt")) {
+      df[[nm]] <- format(col, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+    }
+  }
+  df
+}
+
+#' Export ratings, World Championship simulations, props, and pairwise tables for ITG
+#'
+#' Writes standardized parquet files into `out_dir` ready for Cloudflare R2
+#' upload under `darts/`:
+#' - `ratings.parquet`
+#' - `wc2027_simulation.parquet`
+#' - `wc2027_matchups.parquet`
+#' - `wc2027_pairwise.parquet` (optional)
+#' - `wc2027_r1_props.parquet` (optional — visit-by-visit 180s, legs, ton+ CO, 9-darter)
+#' - `player_visit_profiles.parquet` (optional)
+#' - `checkout_curve.parquet` (optional)
+#' - `matches_recent.parquet` (optional)
+#'
+#' @param ratings Tibble from [estimate_player_ratings()].
+#' @param wc_sim List returned by [simulate_wc_bracket()].
+#' @param out_dir Output directory (created if missing).
+#' @param matches Optional recent matches tibble.
+#' @param pairwise Optional pairwise head-to-head tibble from [wc_pairwise_matrix()].
+#' @param r1_props Optional visit-by-visit R1 match props tibble.
+#' @param visit_profiles Optional player visit profiles tibble from [fit_visit_profiles()].
+#' @param checkout_curve Optional checkout curve tibble from [fit_checkout_curve()].
+#' @return Invisibly, character vector of written file paths.
+#' @export
+export_itg_parquets <- function(ratings,
+                                wc_sim,
+                                out_dir,
+                                matches = NULL,
+                                pairwise = NULL,
+                                r1_props = NULL,
+                                visit_profiles = NULL,
+                                checkout_curve = NULL) {
+  dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+  written <- character()
+
+  write_one <- function(df, fname) {
+    if (!is.null(df) && nrow(df) > 0L) {
+      fp <- file.path(out_dir, fname)
+      arrow::write_parquet(sanitize_for_itg(df), fp)
+      written <<- c(written, fp)
+    }
+  }
+
+  write_one(ratings, "ratings.parquet")
+  write_one(wc_sim$summary, "wc2027_simulation.parquet")
+  write_one(wc_sim$r1_matchups, "wc2027_matchups.parquet")
+  write_one(pairwise, "wc2027_pairwise.parquet")
+  write_one(r1_props, "wc2027_r1_props.parquet")
+  write_one(visit_profiles, "player_visit_profiles.parquet")
+  write_one(checkout_curve, "checkout_curve.parquet")
+  write_one(matches, "matches_recent.parquet")
+
+  cli::cli_alert_success("Exported {length(written)} ITG parquet file(s) to {.path {out_dir}}.")
+  invisible(written)
+}

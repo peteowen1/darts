@@ -1,0 +1,47 @@
+#' @importFrom data.table as.data.table := .N .SD fifelse rbindlist
+#' @keywords internal
+"_PACKAGE"
+
+# NSE column declarations to satisfy R CMD check
+utils::globalVariables(c(
+  ".", ".data", "approx_legs", "attempts", "avg", "avg1", "avg2", "avg_co_darts",
+  "avg_skill", "b_0_39", "b_100_119", "b_120_139", "b_140_179", "b_180",
+  "b_40_59", "b_60_79", "b_80_99", "band", "band_attempts", "band_hits",
+  "band_prob", "best_of_sets",
+  "break_rate_eb", "breaks", "bull_prob_1", "checkout_attempt", "checkout_darts",
+  "checkout_hit", "co_att_41_100", "co_att_le40", "co_att_ton", "co_attempts",
+  "co_hit_41_100", "co_hit_le40", "co_hit_ton", "co_hits", "co_pct_skill", "cva",
+  "darts_in_visit", "darts_thrown", "darts_won", "date", "days_ago",
+  "eff_legs_stage", "eff_legs_total", "eff_w", "elo", "elo_diff", "elo_matches",
+  "event_id", "exp_checkout_prob", "exp_co_hits", "finishing_cva",
+  "finishing_skill", "first9_avg", "first9_skill", "first_to_legs",
+  "first_to_sets", "floor_w_avg", "game_num", "hits", "hold_rate",
+  "hold_rate_eb", "holds", "is_100_plus", "is_140_plus", "is_180", "is_checkout",
+  "is_checkout_attempt", "is_dido", "is_pro_tier", "is_sets", "is_stage",
+  "is_starter",
+  "itg_rating", "last_match_date", "leg_id", "leg_won", "legs_against",
+  "legs_for", "legs_received", "legs_started", "legs_won", "match_avg_skill",
+  "match_date", "match_id", "n", "n_100_plus", "n_12_darter", "n_140_plus",
+  "n_15_darter", "n_180", "n_co_darts", "n_first9", "n_legs", "n_matches",
+  "n_pro_matches", "n_scoring_visits", "n_v", "n_visits", "oom_rank",
+  "opp_in_core", "opp_key",
+  "opponent", "p_Final", "p_L16", "p_L32", "p_L64", "p_QF", "p_SF", "p_Winner",
+  "p_break_1", "p_break_2", "p_hold_1", "p_hold_2", "p_win_1", "p1_avg",
+  "p1_key", "p1_legs", "p1_name", "p1_score", "p2_avg", "p2_key", "p2_legs",
+  "p2_name", "p2_score", "pbp_matches", "pbp_scoring_sd", "pct_core_opp",
+  "pdc_id", "player",
+  "player_key", "player_name", "player_prior_3da", "prob", "rank",
+  "rate_100_plus", "rate_140_plus", "rate_180", "rating_sd", "raw_prob",
+  "raw_tier_prior", "raw_w_avg", "round", "round_name", "s_w", "sbin",
+  "score_after",
+  "score_against", "score_before", "score_for", "scoring_avg", "scoring_sd",
+  "scoring_skill", "seed", "set_index", "sets_1", "sets_2", "slot", "source",
+  "stage_delta",
+  "stage_w_avg", "stage_weight", "start_date", "started", "starting_side",
+  "sum_co_darts", "sum_first9", "sum_scoring", "sum_w_first9", "sum_w_scoring",
+  "tier", "tier_prior", "time_w", "total_darts", "total_points", "tournament",
+  "turn_index", "turn_score", "valid_avg", "w_100p", "w_140p", "w_180",
+  "w_breaks", "w_co_att", "w_co_hits", "w_exp_co", "w_first9_v", "w_holds",
+  "w_legs_rec", "w_legs_started", "w_scoring_v", "weight", "winner",
+  "winner_darts", "winner_key", "winner_side", "won", "year"
+))
