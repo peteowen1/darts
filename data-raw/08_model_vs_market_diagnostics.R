@@ -26,9 +26,11 @@ all_m   <- read_parquet(file.path(out_dir, "all_matches.parquet"))
 pbp_m   <- read_parquet(file.path(out_dir, "match_pbp_metrics.parquet"))
 leg_mod <- readRDS(file.path(out_dir, "leg_model_final.rds"))
 
-# Merge optional 2019-2024 historical backfills (Majors 2019-2021, Euro Tour 2021-2024, DC 2020-2023)
+# Merge optional 2019-2026 historical backfills (Majors 2019-2021, Euro Tour 2021-2024, World Series 2021-2026)
 extra_parts <- list()
-for (f_mc in c("mastercaller_majors_2019_2021.parquet", "mastercaller_eurotour_2021_2024.parquet")) {
+for (f_mc in c("mastercaller_majors_2019_2021.parquet",
+               "mastercaller_eurotour_2021_2024.parquet",
+               "mastercaller_worldseries.parquet")) {
   fp <- file.path(cache_dir, f_mc)
   if (file.exists(fp)) {
     extra_parts[[length(extra_parts) + 1L]] <- read_parquet(fp) |>

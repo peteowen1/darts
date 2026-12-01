@@ -27,8 +27,10 @@ mc   <- read_parquet(file.path(cache_dir, "mastercaller_majors.parquet"))
 dc   <- read_parquet(file.path(cache_dir, "dc_matches_raw.parquet"))
 et_file <- file.path(cache_dir, "mastercaller_eurotour.parquet")
 et <- if (file.exists(et_file)) read_parquet(et_file) else tibble::tibble()
+ws_file <- file.path(cache_dir, "mastercaller_worldseries.parquet")
+ws <- if (file.exists(ws_file)) read_parquet(ws_file) else tibble::tibble()
 
-mc_std <- bind_rows(mc, et) |>
+mc_std <- bind_rows(mc, et, ws) |>
   transmute(
     match_id, source = "mastercaller", tournament, year = as.integer(year),
     tier = as.character(tier), round, match_date = as.Date(match_date),
@@ -53,7 +55,9 @@ dc_std <- dc |>
     is_sets = FALSE
   )
 
-all_matches <- bind_rows(mc_std, dc_std) |> arrange(match_date)
+all_matches <- bind_rows(mc_std, dc_std) |>
+  filter(!is.na(p1_key), !is.na(p2_key), nzchar(p1_key), nzchar(p2_key), p1_key != p2_key) |>
+  arrange(match_date)
 cli_alert_success("Unified {nrow(all_matches)} matches ({sum(mc_std$tier=='major_tv')} TV Majors + {sum(mc_std$tier=='euro_tour')} Euro Tour + {nrow(dc_std)} DartConnect).")
 write_parquet(all_matches, file.path(out_dir, "all_matches.parquet"))
 
@@ -427,11 +431,18 @@ cli_alert_success(
   "All CI guardrails PASSED: {nrow(all_matches)} matches | {nrow(visits_df)} visits | b_bt={round(leg_model_final$b_bt, 4)} | max|ITG-avg|={round(max_itg_diff, 2)} | top10 med w_scoring_v={round(top10_w_med, 1)} | R1 Exact-vs-Visit r={round(r1_corr_ev, 4)} | 128/128 WC players!"
 )
 
+ratings_web <- ratings |>
+  filter(player_key %in% draw$player_key | !is.na(oom_rank) | n_pro_matches >= 1L | n_matches >= 10L) |>
+  arrange(desc(itg_rating)) |>
+  mutate(itg_rank = row_number())
+matches_web <- all_matches |>
+  filter(year >= 2025L, tier != "regional" | p1_key %in% draw$player_key | p2_key %in% draw$player_key)
+
 written_files <- export_itg_parquets(
-  ratings = ratings,
+  ratings = ratings_web,
   wc_sim = wc_sim,
   out_dir = itg_dir,
-  matches = all_matches |> filter(year >= 2025L),
+  matches = matches_web,
   pairwise = pairwise_64,
   r1_props = r1_props,
   visit_profiles = vm$profiles |> filter(player_key %in% draw$player_key | n_scoring_visits >= 100L),

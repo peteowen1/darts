@@ -15,6 +15,7 @@ $cacheDir = "C:\dev\darts\data-raw\cache"
 $cacheFiles = @(
     "mastercaller_majors.parquet",
     "mastercaller_eurotour.parquet",
+    "mastercaller_worldseries.parquet",
     "dc_matches_raw.parquet",
     "dc_pbp_legs.parquet",
     "dc_pbp_visits.parquet"

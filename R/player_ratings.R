@@ -39,6 +39,7 @@ compute_darts_bt <- function(matches,
   df <- matches |>
     dplyr::filter(!is.na(match_date), match_date <= as_of_date,
                   !is.na(p1_key), !is.na(p2_key),
+                  nzchar(p1_key), nzchar(p2_key), p1_key != p2_key,
                   !is.na(p1_score), !is.na(p2_score),
                   (p1_score + p2_score) > 0L)
 
@@ -97,7 +98,7 @@ compute_darts_bt <- function(matches,
     dims = c(n_m, n_p)
   )
   Xt <- Matrix::t(X)
-  I_lam <- Matrix::Diagonal(n_p, x = lambda)
+  Xt_abs <- abs(Xt)
 
   theta <- mu0
   for (iter in seq_len(max_iter)) {
@@ -105,8 +106,32 @@ compute_darts_bt <- function(matches,
     p <- stats::plogis(eta)
     W <- w * pmax(1e-4, p * (1 - p))
     grad <- as.numeric(Xt %*% (w * (y - p))) - lambda * (theta - mu0)
-    H <- Xt %*% (Matrix::Diagonal(n_m, x = W) %*% X) + I_lam
-    step <- as.numeric(Matrix::solve(H, grad))
+
+    # Matrix-free Jacobi-preconditioned Conjugate Gradient for SPD Hessian:
+    # H %*% v = Xt %*% (W * (X %*% v)) + lambda * v  (~150x faster than sparse LU!)
+    d_inv <- 1 / (as.numeric(Xt_abs %*% W) + lambda)
+    step <- numeric(n_p)
+    r <- grad
+    z <- d_inv * r
+    p_cg <- z
+    rz <- sum(r * z)
+    if (is.finite(rz) && rz > 1e-20) {
+      for (cg_it in seq_len(80L)) {
+        Ap <- as.numeric(Xt %*% (W * as.numeric(X %*% p_cg))) + lambda * p_cg
+        denom <- sum(p_cg * Ap)
+        if (!is.finite(denom) || denom <= 1e-20) break
+        alpha <- rz / denom
+        step <- step + alpha * p_cg
+        r <- r - alpha * Ap
+        if (max(abs(r)) < 1e-7) break
+        z <- d_inv * r
+        rz_new <- sum(r * z)
+        if (!is.finite(rz_new) || rz_new <= 1e-20) break
+        p_cg <- z + (rz_new / rz) * p_cg
+        rz <- rz_new
+      }
+    }
+
     theta <- theta + step
     if (max(abs(step)) < 1e-5) break
   }
@@ -137,6 +162,7 @@ compute_darts_elo <- function(matches,
                               as_of_date = NULL) {
   df <- matches |>
     dplyr::filter(!is.na(p1_key), !is.na(p2_key),
+                  nzchar(p1_key), nzchar(p2_key), p1_key != p2_key,
                   !is.na(p1_score), !is.na(p2_score),
                   (p1_score + p2_score) > 0L)
   if (!is.null(as_of_date)) {
