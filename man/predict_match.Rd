@@ -38,7 +38,5 @@ A 1-row tibble with ratings, hold probabilities, \code{p_win_1}, \code{p_win_2},
 \code{fair_odds_1}, \code{fair_odds_2}.
 }
 \description{
-Integrates the exact DP match probability over match-day form variance
-(\code{model$match_form_sd}) via 7-point Gauss-Hermite quadrature so match
-probabilities properly reflect real match-to-match darts variance.
+Predict exact (form-variance integrated) match win probability between two players
 }

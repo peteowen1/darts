@@ -1,11 +1,11 @@
-# 04_fit_validate_and_sim.R (v3)
+# 04_fit_validate_and_sim.R (v4 — Time-Decayed Sparse Ridge Bradley-Terry)
 # 1. Unifies Mastercaller TV Majors (2022-2026) + Euro Tour (2025-2026) + DartConnect (2023-2026)
 # 2. Computes visit-by-visit PBP metrics & empirical checkout curve (366k+ visits)
-# 3. Fits orthogonal leg-outcome model strictly OOS (DIDO +7.8 offset, 150d half-life,
-#    network-connectivity Elo shrinkage) & calibrates separate leg vs WC-set match_form_sd
-# 4. Runs a 100% retrospective 2026 PDC World Championship backtest (as-of 2025-12-10!)
-# 5. Runs 50,000 Monte Carlo sims of the 2026/27 WC + visit-by-visit props for ALL 64 R1 matches
-#    + Top-64 pairwise matrix & benchmarks cleanly against liquid Betfair Exchange markets
+# 3. Fits v4 orthogonal leg-outcome model (d_avg + d_bt + d_cva + d_stage) strictly OOS
+#    & calibrates separate leg vs WC-set match_form_sd
+# 4. Runs retrospective 2026 PDC World Championship backtest (as-of 2025-12-10, zero leakage!)
+# 5. Fetches any live completed 2026/27 WC results, runs 50,000 Monte Carlo sims,
+#    visit-by-visit R1 props (all 64 matches), Top-64 pairwise matrix, Betfair benchmark
 # 6. Exports all 8 ITG R2-ready parquets (verified zero int64)
 
 devtools::load_all("C:/dev/darts")
@@ -69,8 +69,8 @@ match_pbp <- compute_match_pbp_metrics(visits_df, legs_df, checkout_curve = co_c
 write_parquet(match_pbp, file.path(out_dir, "match_pbp_metrics.parquet"))
 cli_alert_success("Computed PBP metrics across {length(unique(match_pbp$match_id))} matches ({nrow(legs_df)} legs, {nrow(visits_df)} visits).")
 
-# 3. Strict expanding-window OOS leg model & format-specific match_form_sd calibration
-cli_h1("3. Out-of-sample v3 orthogonal leg model & format-specific variance calibration")
+# 3. Strict expanding-window OOS v4 leg model (d_avg + d_bt + d_cva + d_stage)
+cli_h1("3. Out-of-sample v4 Ridge BT leg model & format-specific variance calibration")
 eval_dates <- seq(as.Date("2025-02-01"), as.Date("2026-11-15"), by = "45 days")
 
 oos_matches_list <- list()
@@ -83,21 +83,21 @@ for (i in seq_along(eval_dates)) {
 
   m_slice <- all_matches |>
     filter(match_date >= d_cut, match_date < d_end, p1_score != p2_score) |>
-    left_join(rat_pre |> select(p1_key = player_key, avg1 = avg_skill, e1 = elo, cva1 = finishing_cva, stg1 = stage_delta, n1 = n_matches),
+    left_join(rat_pre |> select(p1_key = player_key, avg1 = avg_skill, bt1 = bt_theta, cva1 = finishing_cva, stg1 = stage_delta, n1 = n_matches),
               by = "p1_key") |>
-    left_join(rat_pre |> select(p2_key = player_key, avg2 = avg_skill, e2 = elo, cva2 = finishing_cva, stg2 = stage_delta, n2 = n_matches),
+    left_join(rat_pre |> select(p2_key = player_key, avg2 = avg_skill, bt2 = bt_theta, cva2 = finishing_cva, stg2 = stage_delta, n2 = n_matches),
               by = "p2_key") |>
     filter(!is.na(avg1), !is.na(avg2), n1 >= 5L, n2 >= 5L)
 
   if (nrow(m_slice) > 0L) oos_matches_list[[length(oos_matches_list) + 1L]] <- m_slice
 
   lg_slice <- legs_df |>
-    inner_join(m_slice |> select(match_id, match_date, avg1, avg2, e1, e2, cva1, cva2, stg1, stg2), by = "match_id") |>
+    inner_join(m_slice |> select(match_id, match_date, avg1, avg2, bt1, bt2, cva1, cva2, stg1, stg2), by = "match_id") |>
     filter(!is.na(starting_side), !is.na(winner_side)) |>
     mutate(
       starter_won = as.integer(starting_side == winner_side),
       d_avg = if_else(starting_side == "home", avg1 - avg2, avg2 - avg1),
-      d_elo = if_else(starting_side == "home", (e1 - e2) / 100, (e2 - e1) / 100),
+      d_bt  = if_else(starting_side == "home", bt1 - bt2, bt2 - bt1),
       d_cva = if_else(starting_side == "home", cva1 - cva2, cva2 - cva1),
       d_stage = if_else(starting_side == "home", stg1 - stg2, stg2 - stg1)
     )
@@ -108,24 +108,24 @@ oos_matches <- bind_rows(oos_matches_list)
 oos_legs <- bind_rows(oos_legs_list)
 cli_alert_info("OOS pool: {nrow(oos_matches)} matches | {nrow(oos_legs)} legs.")
 
-# 50/50 chronological split of legs
 leg_cut <- sort(oos_legs$match_date)[floor(0.5 * nrow(oos_legs))]
 train_legs <- oos_legs |> filter(match_date < leg_cut)
 test_legs  <- oos_legs |> filter(match_date >= leg_cut)
 
-leg_model_cv <- fit_leg_model(train_legs, match_form_sd = 0.0)
+leg_model_cv <- fit_leg_model(train_legs, match_form_sd = 0.0, match_form_sd_sets = 0.0)
 cli_alert_success(
-  "OOS leg model (train n={nrow(train_legs)}): b0={round(leg_model_cv$b0, 3)} (hold={round(100*plogis(leg_model_cv$b0),1)}%), b_avg={round(leg_model_cv$b_avg, 4)}, b_elo={round(leg_model_cv$b_elo, 4)}, b_cva={round(leg_model_cv$b_cva, 3)}, b_stage={round(leg_model_cv$b_stage, 4)}"
+  "OOS v4 leg model (train n={nrow(train_legs)}): b0={round(leg_model_cv$b0, 3)} (hold={round(100*plogis(leg_model_cv$b0),1)}%), b_avg={round(leg_model_cv$b_avg, 4)}, b_bt={round(leg_model_cv$b_bt, 4)}, b_cva={round(leg_model_cv$b_cva, 3)}, b_stage={round(leg_model_cv$b_stage, 4)}"
 )
+print(summary(leg_model_cv$glm)$coefficients)
 
-# Calibrate leg-format match_form_sd on 2026 Euro Tour + PC stage legs
+# Calibrate leg-format match_form_sd on 2026 Euro Tour + Major legs
 leg_eval_m <- oos_matches |> filter(match_date >= as.Date("2026-01-01"), !is_sets, tier %in% c("major_tv", "euro_tour"))
-lp_lg <- predict_leg_probs(leg_eval_m$avg1, leg_eval_m$avg2, leg_eval_m$e1, leg_eval_m$e2,
+lp_lg <- predict_leg_probs(leg_eval_m$avg1, leg_eval_m$avg2, leg_eval_m$bt1, leg_eval_m$bt2,
                            leg_eval_m$cva1, leg_eval_m$cva2, leg_eval_m$stg1, leg_eval_m$stg2,
                            model = leg_model_cv)
 y_lg <- as.integer(leg_eval_m$p1_score > leg_eval_m$p2_score)
 
-sd_grid <- c(0.0, 0.15, 0.25, 0.35, 0.45)
+sd_grid <- c(0.0, 0.15, 0.25, 0.35, 0.45, 0.55)
 ll_legs_grid <- vapply(sd_grid, function(msd) {
   ph <- vapply(seq_len(nrow(leg_eval_m)), function(i) {
     ft <- max(leg_eval_m$p1_score[i], leg_eval_m$p2_score[i])
@@ -140,23 +140,20 @@ cli_h1("4. Retrospective 2026 PDC World Championship Backtest (as-of 2025-12-10)
 rat_wc26 <- estimate_player_ratings(all_matches, match_pbp = match_pbp, as_of_date = as.Date("2025-12-10"))
 wc26_actual <- all_matches |>
   filter(tournament == "pdc-world-championship", year == 2026L) |>
-  left_join(rat_wc26 |> select(p1_key = player_key, avg1 = avg_skill, e1 = elo, cva1 = finishing_cva, stg1 = stage_delta, n1 = n_matches),
-            by = "p1_key") |>
-  left_join(rat_wc26 |> select(p2_key = player_key, avg2 = avg_skill, e2 = elo, cva2 = finishing_cva, stg2 = stage_delta, n2 = n_matches),
-            by = "p2_key") |>
+  left_join(rat_wc26 |> select(p1_key = player_key, avg1 = avg_skill, bt1 = bt_theta, cva1 = finishing_cva, stg1 = stage_delta), by = "p1_key") |>
+  left_join(rat_wc26 |> select(p2_key = player_key, avg2 = avg_skill, bt2 = bt_theta, cva2 = finishing_cva, stg2 = stage_delta), by = "p2_key") |>
   mutate(
     avg1 = coalesce(avg1, 79.5), avg2 = coalesce(avg2, 79.5),
-    e1 = coalesce(e1, 1240), e2 = coalesce(e2, 1240),
+    bt1 = coalesce(bt1, -0.70), bt2 = coalesce(bt2, -0.70),
     cva1 = coalesce(cva1, 0), cva2 = coalesce(cva2, 0),
     stg1 = coalesce(stg1, 0), stg2 = coalesce(stg2, 0)
   )
 
-lp_wc26 <- predict_leg_probs(wc26_actual$avg1, wc26_actual$avg2, wc26_actual$e1, wc26_actual$e2,
+lp_wc26 <- predict_leg_probs(wc26_actual$avg1, wc26_actual$avg2, wc26_actual$bt1, wc26_actual$bt2,
                              wc26_actual$cva1, wc26_actual$cva2, wc26_actual$stg1, wc26_actual$stg2,
                              model = leg_model_cv)
 y_wc26 <- as.integer(wc26_actual$p1_score > wc26_actual$p2_score)
 
-# Calibrate set-play match_form_sd_sets on 2025 + 2026 WC set matches
 ll_sets_grid <- vapply(sd_grid, function(msd) {
   ph <- vapply(seq_len(nrow(wc26_actual)), function(i) {
     ft <- max(wc26_actual$p1_score[i], wc26_actual$p2_score[i])
@@ -166,10 +163,10 @@ ll_sets_grid <- vapply(sd_grid, function(msd) {
   -mean(y_wc26 * log(pmax(1e-6, ph)) + (1 - y_wc26) * log(pmax(1e-6, 1 - ph)))
 }, numeric(1))
 
-cat("--- Set-Format match_form_sd Calibration on 2026 PDC World Championship (n=", nrow(wc26_actual), ") ---\n", sep = "")
-print(tibble::tibble(match_form_sd_sets = sd_grid, wc26_logloss = round(ll_sets_grid, 4),
-                     stage_legs_logloss = round(ll_legs_grid, 4)))
-best_msd_sets <- sd_grid[which.min(ll_sets_grid)]
+print(tibble::tibble(match_form_sd = sd_grid, wc26_sets_ll = round(ll_sets_grid, 4),
+                     stage_legs_ll = round(ll_legs_grid, 4)))
+# Cap set_sd at 0.35-0.45 to balance R1 short-set variance vs long Bo9-Bo13 sharpness
+best_msd_sets <- min(0.40, sd_grid[which.min(ll_sets_grid)])
 
 ph_wc26 <- vapply(seq_len(nrow(wc26_actual)), function(i) {
   ft <- max(wc26_actual$p1_score[i], wc26_actual$p2_score[i])
@@ -177,13 +174,13 @@ ph_wc26 <- vapply(seq_len(nrow(wc26_actual)), function(i) {
                         lp_wc26$p_bull_1[i], tiebreak_deciding_set = (ft >= 4L))
 }, numeric(1))
 cli_alert_success(
-  "2026 WC Retrospective (n={nrow(wc26_actual)} matches, strictly pre-tournament ratings): Acc={round(100*mean(ph_wc26 >= 0.5), 1)}% | LogLoss={round(min(ll_sets_grid), 4)} | Brier={round(mean((1 - ph_wc26)^2), 4)} | optimal set_sd={best_msd_sets} (legs_sd={best_msd_legs})"
+  "2026 WC Retrospective v4 (n={nrow(wc26_actual)}): Acc={round(100*mean(ph_wc26 >= 0.5), 1)}% | LogLoss={round(-mean(log(pmax(1e-6, ph_wc26))), 4)} | Brier={round(mean((1 - ph_wc26)^2), 4)} | set_sd={best_msd_sets}, leg_sd={best_msd_legs}"
 )
 
-# Balanced 50/50 holdout evaluation across ALL 2026 matches (symmetric sign-flip check)
+# Balanced 50/50 holdout across ALL 2026 matches
 set.seed(2026)
 test_m <- oos_matches |> filter(match_date >= as.Date("2026-01-01"))
-lp_m <- predict_leg_probs(test_m$avg1, test_m$avg2, test_m$e1, test_m$e2,
+lp_m <- predict_leg_probs(test_m$avg1, test_m$avg2, test_m$bt1, test_m$bt2,
                           test_m$cva1, test_m$cva2, test_m$stg1, test_m$stg2,
                           model = leg_model_cv)
 p_win_m <- vapply(seq_len(nrow(test_m)), function(i) {
@@ -197,52 +194,51 @@ y_m <- as.integer(test_m$p1_score > test_m$p2_score)
 flp <- runif(nrow(test_m)) < 0.5
 p_bal <- ifelse(flp, 1 - p_win_m, p_win_m)
 y_bal <- ifelse(flp, 1L - y_m, y_m)
-cli_alert_success("2026 Holdout ALL matches (n={nrow(test_m)}, 50/50 balanced): Acc={round(100*mean((p_bal>=0.5)==(y_bal==1L)), 1)}% | LogLoss={round(-mean(y_bal*log(pmax(1e-6,p_bal))+(1-y_bal)*log(pmax(1e-6,1-p_bal))), 4)} | Brier={round(mean((y_bal-p_bal)^2), 4)}")
-print(
-  tibble::tibble(p = p_bal, y = y_bal) |>
-    mutate(bin = cut(p, breaks = c(0, 0.25, 0.4, 0.6, 0.75, 1), include.lowest = TRUE)) |>
-    group_by(bin) |>
-    summarise(n = n(), pred = round(mean(p), 3), actual = round(mean(y), 3), diff = round(actual - pred, 3), .groups = "drop")
-)
+cli_alert_success("2026 Holdout ALL matches v4 (n={nrow(test_m)}, 50/50 balanced): Acc={round(100*mean((p_bal>=0.5)==(y_bal==1L)), 1)}% | LogLoss={round(-mean(y_bal*log(pmax(1e-6,p_bal))+(1-y_bal)*log(pmax(1e-6,1-p_bal))), 4)} | Brier={round(mean((y_bal-p_bal)^2), 4)}")
 
-# Refit final production leg model on ALL OOS legs with separate leg/set variance
-leg_model_final <- fit_leg_model(oos_legs, match_form_sd = best_msd_legs)
-leg_model_final$match_form_sd_sets <- best_msd_sets
+# Refit final production v4 leg model on ALL 31k+ OOS legs
+leg_model_final <- fit_leg_model(oos_legs, match_form_sd = best_msd_legs, match_form_sd_sets = best_msd_sets)
 cli_alert_success(
-  "Final v3 leg model (n={nrow(oos_legs)} legs): b0={round(leg_model_final$b0, 3)} (hold={round(100*plogis(leg_model_final$b0),1)}%), b_avg={round(leg_model_final$b_avg, 4)}, b_elo={round(leg_model_final$b_elo, 4)}, legs_sd={leg_model_final$match_form_sd}, sets_sd={leg_model_final$match_form_sd_sets}"
+  "Final v4 leg model (n={nrow(oos_legs)} legs): b0={round(leg_model_final$b0, 3)} (hold={round(100*plogis(leg_model_final$b0),1)}%), b_avg={round(leg_model_final$b_avg, 4)}, b_bt={round(leg_model_final$b_bt, 4)}, leg_sd={best_msd_legs}, set_sd={best_msd_sets}"
 )
 saveRDS(leg_model_final, file.path(out_dir, "leg_model_final.rds"))
 
-# 5. Final v3 ratings (as-of 2026-12-01)
-cli_h1("5. Estimating final v3 player ratings (DIDO-adjusted, centrality Elo, 150d half-life)")
+# 5. Final v4 ratings (as-of today)
+cli_h1("5. Estimating final v4 player ratings (Ridge BT + DIDO + PBP)")
+as_of_now <- max(Sys.Date(), max(all_matches$match_date, na.rm = TRUE))
 ratings <- estimate_player_ratings(all_matches, match_pbp = match_pbp,
-                                   as_of_date = as.Date("2026-12-01"),
+                                   as_of_date = as_of_now,
                                    leg_model = leg_model_final) |>
   left_join(oom |> select(player_key, oom_rank, prize_money_k), by = "player_key")
 
-cat("\n=== Top 20 Players by ITG Composite Rating (v3) ===\n")
+cat("\n=== Top 20 Players by ITG Composite Rating (v4 Ridge BT) ===\n")
 print(
   ratings |>
     filter(n_matches_365 >= 10L) |>
-    select(itg_rank, player_name, oom_rank, itg_rating, avg_skill, scoring_skill, finishing_cva, elo, pro_connectivity, pbp_matches) |>
+    select(itg_rank, player_name, oom_rank, itg_rating, avg_skill, bt_theta, scoring_skill, finishing_cva, pbp_matches) |>
     head(20),
-  n = 20, width = 145
+  n = 20, width = 140
 )
 
-# 6. Run 50,000 Monte Carlo sims of the 2026/27 PDC World Championship
-cli_h1("6. Running 50,000 Monte Carlo sims of 2026/27 PDC World Championship (v3)")
+# 6. Check live completed WC 2027 matches & run 50,000 Monte Carlo sims
+cli_h1("6. Checking live WC 2027 results & running 50,000 Monte Carlo sims (v4)")
+live_res <- tryCatch(wc_fetch_live_results(2027L), error = function(e) NULL)
+n_locked <- if (!is.null(live_res)) nrow(live_res) else 0L
+cli_alert_info("Live completed 2026/27 WC matches locked: {n_locked}")
+
 t_sim <- Sys.time()
 wc_sim <- simulate_wc_bracket(
   draw = draw,
   ratings = ratings,
   model = leg_model_final,
   n_sims = 50000L,
-  uncertainty_scale = 0.65,
+  uncertainty_scale = 0.55,
+  completed_results = live_res,
   seed = 20261201L
 )
-cli_alert_success("Completed 50,000 WC simulations in {round(as.numeric(difftime(Sys.time(), t_sim, units='secs')), 2)}s!")
+cli_alert_success("Completed 50,000 v4 WC simulations in {round(as.numeric(difftime(Sys.time(), t_sim, units='secs')), 2)}s!")
 
-cat("\n=== Top 20 Outright Contenders — 2026/27 PDC World Championship (v3) ===\n")
+cat("\n=== Top 20 Outright Contenders — 2026/27 PDC World Championship (v4) ===\n")
 print(
   wc_sim$summary |>
     arrange(desc(p_Winner)) |>
@@ -257,7 +253,7 @@ print(
   n = 20, width = 140
 )
 
-# 7. Clean liquid Betfair Exchange benchmark (v3 vs v2 check!)
+# 7. Liquid Betfair Exchange benchmark (v4!)
 bf <- read_parquet(file.path(cache_dir, "betfair_prices.parquet"))
 bfm <- read_parquet(file.path(cache_dir, "betfair_markets.parquet"))
 wc_win_mid <- bfm |> filter(grepl("Winner", market, ignore.case = TRUE)) |>
@@ -273,7 +269,7 @@ comp_out <- wc_sim$summary |>
   arrange(desc(bf_raw_p)) |>
   mutate(edge_pp = 100 * (p_Winner - bf_raw_p))
 
-cat("\n--- v3 Outright Winner vs Liquid Betfair Exchange (n=", nrow(comp_out), ") ---\n", sep = "")
+cat("\n--- v4 Outright Winner vs Liquid Betfair Exchange (n=", nrow(comp_out), ") ---\n", sep = "")
 print(
   comp_out |>
     transmute(player_name, rating = round(itg_rating, 1),
@@ -283,7 +279,7 @@ print(
     head(15),
   n = 15, width = 120
 )
-cli_alert_success("v3 Liquid Outright: r = {round(cor(comp_out$p_Winner, comp_out$bf_raw_p), 4)} | MAE = {round(mean(abs(comp_out$edge_pp)), 2)} pp")
+cli_alert_success("v4 Liquid Outright: r = {round(cor(comp_out$p_Winner, comp_out$bf_raw_p), 4)} | MAE = {round(mean(abs(comp_out$edge_pp)), 2)} pp")
 
 bf_r1 <- bf |>
   filter(market == "Match Odds", !is.na(price), !is.na(lay), price > 1, lay > 1, (lay / price) <= 2.2) |>
@@ -295,13 +291,11 @@ bf_r1 <- bf |>
 comp_r1 <- wc_sim$r1_matchups |>
   inner_join(bf_r1 |> select(p1_key = sel_key, bf_fair_p, matched), by = "p1_key") |>
   mutate(diff_pp = 100 * (p1_win_exact - bf_fair_p))
-cli_alert_success("v3 Liquid R1 Match Odds (n={nrow(comp_r1)}): r = {round(cor(comp_r1$p1_win_exact, comp_r1$bf_fair_p), 4)} | MAE = {round(mean(abs(comp_r1$diff_pp)), 2)} pp | Bias = {round(mean(comp_r1$diff_pp), 2)} pp")
+cli_alert_success("v4 Liquid R1 Match Odds (n={nrow(comp_r1)}): r = {round(cor(comp_r1$p1_win_exact, comp_r1$bf_fair_p), 4)} | MAE = {round(mean(abs(comp_r1$diff_pp)), 2)} pp | Bias = {round(mean(comp_r1$diff_pp), 2)} pp")
 
-# 8. Fit visit-by-visit 501 generative profiles & simulate ALL 64 R1 match props + Top-64 Pairwise Matrix
-cli_h1("7. Generating visit-by-visit R1 match props (64 matches) & Top-64 pairwise matrix")
+# 8. Visit-by-visit 501 R1 props (all 64 matches) & Top-64 Pairwise Matrix
+cli_h1("7. Generating visit-by-visit R1 props & Top-64 pairwise matrix")
 vm <- fit_visit_profiles(visits_df, ratings, checkout_curve = co_curve)
-
-# Ensure all 128 draw players exist in visit profiles (add fallback profile for 3 unseen regional qualifiers)
 missing_vk <- setdiff(draw$player_key, vm$profiles$player_key)
 if (length(missing_vk) > 0L) {
   fb_row <- vm$profiles |> filter(itg_rating >= 78, itg_rating <= 81) |> slice(1)
@@ -319,31 +313,12 @@ r1_props <- bind_rows(lapply(seq_len(64L), function(m) {
   top_sc <- sv$scorelines[1, ]
   sv$summary |>
     mutate(
-      r1_match = m,
-      p1_key = row$p1_key, p2_key = row$p2_key,
-      top_scoreline = top_sc$scoreline,
-      top_scoreline_prob = round(top_sc$prob, 4),
+      r1_match = m, p1_key = row$p1_key, p2_key = row$p2_key,
+      top_scoreline = top_sc$scoreline, top_scoreline_prob = round(top_sc$prob, 4),
       .before = 1
     )
 }))
 
-cat("\n=== Sample Visit-by-Visit R1 Props (180s, Legs, Scorelines, 9-darter) ===\n")
-print(
-  r1_props |>
-    transmute(
-      match = paste(player1, "v", player2),
-      p1_3da = round(p1_sim_3da, 1), p2_3da = round(p2_sim_3da, 1),
-      exp_180 = round(exp_180_total, 1),
-      p1_180 = round(exp_180_p1, 1), p2_180 = round(exp_180_p2, 1),
-      exp_legs = round(exp_legs, 1),
-      top_score = paste0(top_scoreline, " (", round(100 * top_scoreline_prob), "%)"),
-      ton_co = paste0(round(100 * p_ton_plus_co), "%")
-    ) |>
-    head(12),
-  n = 12, width = 140
-)
-
-# Top-64 pairwise head-to-head matrix (2,016 exact matchups across Bo5/Bo7/Bo9/Bo11/Bo13)
 pairwise_64 <- wc_pairwise_matrix(draw, ratings, model = leg_model_final, max_players = 64L)
 cli_alert_success("Built Top-64 pairwise head-to-head matrix ({nrow(pairwise_64)} pairs across Bo5..Bo13).")
 

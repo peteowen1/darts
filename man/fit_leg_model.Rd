@@ -6,36 +6,37 @@
 \usage{
 fit_leg_model(
   leg_data = NULL,
-  default_b_avg = 0.085,
-  default_b_elo = 0.16,
-  default_b_cva = 0.8,
-  default_b_stage = 0.04,
+  default_b_avg = 0.055,
+  default_b_bt = 0.55,
+  default_b_cva = 0,
+  default_b_stage = 0,
   base_hold_logit = DARTS_DEFAULTS$base_hold_logit,
-  match_form_sd = 0.18
+  match_form_sd = 0.35,
+  match_form_sd_sets = 0.35
 )
 }
 \arguments{
 \item{leg_data}{Optional tibble of legs with \code{starter_won} (0/1) and
-strictly pre-match differences \code{d_avg}, \code{d_elo}, \code{d_cva}, \code{d_stage}.}
+strictly pre-match differences \code{d_avg}, \code{d_bt}, \code{d_cva}, \code{d_stage}.}
 
-\item{default_b_avg}{Default slope on \code{avg_skill} difference (~0.085).}
+\item{default_b_avg}{Default slope on \code{avg_skill} difference (~0.055).}
 
-\item{default_b_elo}{Default slope on \code{elo / 100} difference (~0.16).}
+\item{default_b_bt}{Default slope on \code{bt_theta} difference (~0.55).}
 
-\item{default_b_cva}{Default slope on \code{finishing_cva} difference (~0.80).}
+\item{default_b_cva}{Default slope on \code{finishing_cva} difference (~0.0).}
 
-\item{default_b_stage}{Default slope on \code{stage_delta} difference (~0.04).}
+\item{default_b_stage}{Default slope on \code{stage_delta} difference (~0.0).}
 
 \item{base_hold_logit}{Default intercept (\code{logit(0.60) = 0.405}).}
 
-\item{match_form_sd}{Match-day random form SD on the leg-logit scale
-(captures match-to-match form correlation across legs within a match;
-calibrated via out-of-sample TV Major log-loss).}
+\item{match_form_sd}{Match-day random form SD on leg-logit scale (legs).}
+
+\item{match_form_sd_sets}{Match-day random form SD on leg-logit scale (WC sets).}
 }
 \value{
 A list of class \code{"darts_leg_model"}.
 }
 \description{
-Models \verb{logit(P(starter wins leg)) = b0 + b_avg * d_avg + b_elo * d_elo + b_cva * d_cva + b_stage * d_stage} directly on non-collinear raw skill
-differentials (no redundant composite predictor!).
+Models \verb{logit(P(starter wins leg)) = b0 + b_avg * d_avg + b_bt * d_bt + b_cva * d_cva + b_stage * d_stage} directly on non-collinear raw skill
+differentials (using time-decayed Ridge Bradley-Terry \code{d_bt}!).
 }

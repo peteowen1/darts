@@ -24,7 +24,7 @@ NULL
 #'   columns `round` (1..7), `match_num` (1..64), `winner_key`.
 #' @param seed Random seed for reproducibility.
 #' @param default_avg Fallback `avg_skill` for unseen regional qualifiers.
-#' @param default_elo Fallback `elo` for unseen regional qualifiers.
+#' @param default_bt Fallback `bt_theta` for unseen regional qualifiers.
 #' @param default_sd Fallback `rating_sd` for unseen qualifiers.
 #' @return A list with `summary` (128-row tibble), `r1_matchups` (64-row tibble),
 #'   and `n_sims`.
@@ -34,11 +34,11 @@ simulate_wc_bracket <- function(draw,
                                 model = fit_leg_model(),
                                 format_tbl = wc_format_2027(),
                                 n_sims = 50000L,
-                                uncertainty_scale = 0.75,
+                                uncertainty_scale = 0.65,
                                 completed_results = NULL,
                                 seed = 2027L,
                                 default_avg = 79.5,
-                                default_elo = 1240,
+                                default_bt = -0.70,
                                 default_sd = 3.5) {
   if (nrow(draw) != 128L) {
     cli::cli_abort("Expected 128-row draw tibble, got {nrow(draw)}.")
@@ -48,12 +48,13 @@ simulate_wc_bracket <- function(draw,
 
   # Ensure optional columns exist in ratings
   if (!("stage_delta" %in% names(ratings))) ratings$stage_delta <- 0
+  if (!("bt_theta" %in% names(ratings))) ratings$bt_theta <- (ratings$itg_rating - 88) * 0.10
 
   dr <- draw |>
     dplyr::arrange(slot) |>
     dplyr::left_join(
       ratings |>
-        dplyr::select(player_key, itg_rating, rating_sd, elo, avg_skill,
+        dplyr::select(player_key, itg_rating, rating_sd, bt_theta, elo, avg_skill,
                       scoring_skill, finishing_cva, stage_delta, n_matches, eff_legs_total),
       by = "player_key"
     ) |>
@@ -62,20 +63,20 @@ simulate_wc_bracket <- function(draw,
       avg_skill = dplyr::coalesce(avg_skill, default_avg),
       itg_rating = dplyr::coalesce(itg_rating, default_avg),
       rating_sd = dplyr::coalesce(rating_sd, default_sd),
-      elo = dplyr::coalesce(elo, default_elo),
+      bt_theta = dplyr::coalesce(bt_theta, default_bt),
+      elo = dplyr::coalesce(elo, 1240),
       finishing_cva = dplyr::coalesce(finishing_cva, 0),
       stage_delta = dplyr::coalesce(stage_delta, 0)
     )
 
   # Pre-compute each player's baseline leg-logit skill contribution
   base_eta <- model$b_avg * dr$avg_skill +
-    model$b_elo * (dr$elo / 100) +
+    model$b_bt * dr$bt_theta +
     model$b_cva * dr$finishing_cva +
     model$b_stage * dr$stage_delta
 
   # Tournament-week + epistemic skill draw on leg-logit scale
-  # (1 pt of 3DA ~= eff_slope_3da on leg-logit scale, ~0.115)
-  eta_per_3da <- max(0.08, model$b_avg + 0.025 * model$b_elo)
+  eta_per_3da <- max(0.08, model$b_avg + 0.10 * model$b_bt)
   if (uncertainty_scale > 0) {
     eta_mat <- matrix(base_eta, nrow = 128L, ncol = n_sims) +
       matrix(
@@ -171,7 +172,7 @@ simulate_wc_bracket <- function(draw,
     i2 <- 2L * m
     lp <- predict_leg_probs(
       dr$avg_skill[i1], dr$avg_skill[i2],
-      dr$elo[i1], dr$elo[i2],
+      dr$bt_theta[i1], dr$bt_theta[i2],
       dr$finishing_cva[i1], dr$finishing_cva[i2],
       dr$stage_delta[i1], dr$stage_delta[i2],
       model = model
@@ -238,16 +239,17 @@ wc_pairwise_matrix <- function(draw_or_players,
                                model = fit_leg_model(),
                                max_players = 32L) {
   if (!("stage_delta" %in% names(ratings))) ratings$stage_delta <- 0
+  if (!("bt_theta" %in% names(ratings))) ratings$bt_theta <- (ratings$itg_rating - 88) * 0.10
   pl <- draw_or_players |>
     dplyr::distinct(player_key, .keep_all = TRUE) |>
     dplyr::left_join(
-      ratings |> dplyr::select(player_key, itg_rating, avg_skill, elo, finishing_cva, stage_delta),
+      ratings |> dplyr::select(player_key, itg_rating, avg_skill, bt_theta, finishing_cva, stage_delta),
       by = "player_key"
     ) |>
     dplyr::mutate(
       avg_skill = dplyr::coalesce(avg_skill, 79.5),
       itg_rating = dplyr::coalesce(itg_rating, avg_skill),
-      elo = dplyr::coalesce(elo, 1240),
+      bt_theta = dplyr::coalesce(bt_theta, -0.70),
       finishing_cva = dplyr::coalesce(finishing_cva, 0),
       stage_delta = dplyr::coalesce(stage_delta, 0)
     ) |>
@@ -259,14 +261,13 @@ wc_pairwise_matrix <- function(draw_or_players,
   pairs <- pairs[pairs$i < pairs$j, , drop = FALSE]
 
   msd <- model$match_form_sd %||% 0
-  # Format-specific match form SDs if present on model, else scalar match_form_sd
   msd_sets <- model$match_form_sd_sets %||% msd
 
   rows <- lapply(seq_len(nrow(pairs)), function(idx) {
     i <- pairs$i[idx]; j <- pairs$j[idx]
     lp <- predict_leg_probs(
       pl$avg_skill[i], pl$avg_skill[j],
-      pl$elo[i], pl$elo[j],
+      pl$bt_theta[i], pl$bt_theta[j],
       pl$finishing_cva[i], pl$finishing_cva[j],
       pl$stage_delta[i], pl$stage_delta[j],
       model = model

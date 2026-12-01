@@ -19,15 +19,13 @@ compute_darts_elo(
 
 \item{elo_scale}{Elo logistic scale (default \code{400}).}
 
-\item{as_of_date}{Optional cutoff date; only matches strictly on or before
-\code{as_of_date} are used.}
+\item{as_of_date}{Optional cutoff date.}
 }
 \value{
-A list with \code{ratings} (final per-player Elo tibble) and \code{history}
-(pre-match \code{p1_elo_pre}, \code{p2_elo_pre}, \code{p1_elo_exp} attached to each match).
+A list with \code{ratings} and \code{history}.
 }
 \description{
 Processes matches in strict chronological order (zero look-ahead) with
 tour-tier initial ratings and tier-scaled K-factors to prevent isolated
-lower-tier cluster inflation (Challenge Tour, Development Tour, Women's Series).
+lower-tier cluster inflation.
 }

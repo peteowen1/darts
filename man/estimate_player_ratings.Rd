@@ -19,28 +19,17 @@ estimate_player_ratings(
 
 \item{as_of_date}{Reference date for exponential time decay.}
 
-\item{half_life_days}{Exponential decay half-life in days (default \code{180}).}
+\item{half_life_days}{Exponential decay half-life in days (default \code{150}).}
 
-\item{leg_model}{Optional \code{"darts_leg_model"} from \code{\link[=fit_leg_model]{fit_leg_model()}}; when
-supplied, \code{itg_rating} uses the exact fitted leg-model weights!}
+\item{leg_model}{Optional \code{"darts_leg_model"} from \code{\link[=fit_leg_model]{fit_leg_model()}}.}
 }
 \value{
 A tibble with one row per player.
 }
 \description{
-Combines:
-\enumerate{
-\item \strong{Match 3-Dart Average (\code{avg_skill})}: Time-decayed Empirical Bayes
-average across all matches shrunk conservatively so sparse qualifiers
-never inherit a Tour Card / TV Major prior from a single WC appearance.
-\item \strong{TV/Stage Delta (\code{stage_delta})}: Heavily shrunk difference between
-TV Major + Euro Tour stage average and floor average.
-\item \strong{Visit-by-visit PBP Skills} (when \code{match_pbp} is supplied):
-\code{scoring_skill}, \code{first9_skill}, \code{finishing_cva} (Checkout Value Added),
-\code{co_pct_skill}, \code{rate_180}, \code{hold_rate_eb}, \code{break_rate_eb}.
-\item \strong{Tier-Anchored Dynamic Elo (\code{elo})}: From \code{\link[=compute_darts_elo]{compute_darts_elo()}}.
-\item \strong{Composite ITG Rating (\code{itg_rating})}: Single-source-of-truth rating on
-the familiar 3DA-equivalent scale, derived directly from \code{leg_model}
-coefficients when provided!
-}
+Combines DIDO-adjusted Empirical Bayes 3DA (\code{avg_skill}), time-decayed
+sparse Ridge Bradley-Terry (\code{bt_theta}), dynamic Elo (\code{elo}), visit-by-visit
+PBP metrics (\code{scoring_skill}, \code{first9_skill}, \code{finishing_cva}, \code{rate_180},
+\code{hold_rate_eb}, \code{break_rate_eb}), and network connectivity (\code{pro_connectivity})
+into a single-source-of-truth composite \code{itg_rating} on the 3DA scale.
 }

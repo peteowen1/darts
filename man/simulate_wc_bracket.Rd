@@ -10,11 +10,11 @@ simulate_wc_bracket(
   model = fit_leg_model(),
   format_tbl = wc_format_2027(),
   n_sims = 50000L,
-  uncertainty_scale = 0.75,
+  uncertainty_scale = 0.65,
   completed_results = NULL,
   seed = 2027L,
   default_avg = 79.5,
-  default_elo = 1240,
+  default_bt = -0.7,
   default_sd = 3.5
 )
 }
@@ -39,7 +39,7 @@ columns \code{round} (1..7), \code{match_num} (1..64), \code{winner_key}.}
 
 \item{default_avg}{Fallback \code{avg_skill} for unseen regional qualifiers.}
 
-\item{default_elo}{Fallback \code{elo} for unseen regional qualifiers.}
+\item{default_bt}{Fallback \code{bt_theta} for unseen regional qualifiers.}
 
 \item{default_sd}{Fallback \code{rating_sd} for unseen qualifiers.}
 }

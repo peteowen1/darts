@@ -2,9 +2,11 @@
 % Please edit documentation in R/player_ratings.R
 \name{player-ratings}
 \alias{player-ratings}
-\title{Player Skill Estimation, Dynamic Elo, and Leg Hold/Break Probability Model}
+\title{Player Skill Estimation, Ridge Bradley-Terry, Dynamic Elo & Leg Model}
 \description{
 Estimates time-decayed Empirical Bayes player qualities from match-level
-results and visit-by-visit PBP metrics, computes dynamic tier-anchored Elo
-ratings, and fits/predicts orthogonal leg hold & break probabilities.
+results and visit-by-visit PBP metrics, solves a global time-decayed sparse
+Ridge Bradley-Terry rating (\code{compute_darts_bt()}), computes dynamic
+tier-anchored Elo ratings (\code{compute_darts_elo()}), and fits/predicts
+orthogonal leg hold & break probabilities.
 }

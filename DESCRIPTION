@@ -21,6 +21,7 @@ Imports:
     dplyr (>= 1.1.0),
     httr2 (>= 1.0.0),
     jsonlite (>= 1.7.0),
+    Matrix,
     rvest (>= 1.0.0),
     stats,
     tibble (>= 3.0.0),

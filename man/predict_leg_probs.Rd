@@ -7,8 +7,8 @@
 predict_leg_probs(
   p1_avg,
   p2_avg,
-  p1_elo = NULL,
-  p2_elo = NULL,
+  p1_bt = NULL,
+  p2_bt = NULL,
   p1_cva = NULL,
   p2_cva = NULL,
   p1_stage = NULL,
@@ -21,7 +21,7 @@ predict_leg_probs(
 \arguments{
 \item{p1_avg, p2_avg}{Numeric vectors of \code{avg_skill}.}
 
-\item{p1_elo, p2_elo}{Numeric vectors of \code{elo}.}
+\item{p1_bt, p2_bt}{Optional numeric vectors of \code{bt_theta} (Ridge Bradley-Terry).}
 
 \item{p1_cva, p2_cva}{Optional numeric vectors of \code{finishing_cva}.}
 
@@ -29,14 +29,12 @@ predict_leg_probs(
 
 \item{model}{A \code{"darts_leg_model"} object from \code{\link[=fit_leg_model]{fit_leg_model()}}.}
 
-\item{form_shock}{Optional numeric vector of match-day / tournament-week
-random form shock on the leg-logit scale (positive favors Player 1).}
+\item{form_shock}{Optional numeric vector of match-day form shock on leg-logit scale.}
 
-\item{bull_slope}{Log-odds slope for bull-off advantage per unit leg-logit
-skill edge (default \code{0.22}).}
+\item{bull_slope}{Log-odds slope for bull-off advantage per unit leg-logit edge.}
 }
 \value{
-A list with numeric vectors \code{p_hold_1}, \code{p_hold_2}, \code{p_bull_1}, \code{eta_skill}.
+A list with \code{p_hold_1}, \code{p_hold_2}, \code{p_bull_1}, \code{eta_skill}.
 }
 \description{
 Predict leg hold probabilities and bull-off probability from orthogonal skills

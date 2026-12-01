@@ -1,26 +1,134 @@
-#' Player Skill Estimation, Dynamic Elo, and Leg Hold/Break Probability Model
+#' Player Skill Estimation, Ridge Bradley-Terry, Dynamic Elo & Leg Model
 #'
 #' Estimates time-decayed Empirical Bayes player qualities from match-level
-#' results and visit-by-visit PBP metrics, computes dynamic tier-anchored Elo
-#' ratings, and fits/predicts orthogonal leg hold & break probabilities.
+#' results and visit-by-visit PBP metrics, solves a global time-decayed sparse
+#' Ridge Bradley-Terry rating (`compute_darts_bt()`), computes dynamic
+#' tier-anchored Elo ratings (`compute_darts_elo()`), and fits/predicts
+#' orthogonal leg hold & break probabilities.
 #'
 #' @name player-ratings
 NULL
+
+#' Compute time-decayed sparse Ridge Bradley-Terry ratings via IRLS
+#'
+#' Solves an L2-penalized logistic Bradley-Terry model over the full match graph
+#' with exponential time decay (`half_life_days`), stage weights (TV Majors
+#' `2.0x`, Euro Tour `1.4x`, Players Championship `1.0x`), and conservative
+#' tour-tier prior means so disconnected lower-tier clusters shrink to their
+#' empirical tier baseline rather than global zero.
+#'
+#' @param matches Tibble with `match_date`, `tier`, `p1_key`, `p2_key`,
+#'   `p1_score`, `p2_score`, `is_sets` (optional).
+#' @param as_of_date Reference date for exponential time decay.
+#' @param half_life_days Exponential decay half-life in days (default `160`).
+#' @param lambda L2 Ridge regularization strength toward tour-tier prior
+#'   (default `8.0`).
+#' @param max_iter Maximum IRLS Newton-Raphson iterations (default `6L`).
+#' @return A tibble with `player_key`, `bt_theta`, `bt_pro_matches`.
+#' @export
+compute_darts_bt <- function(matches,
+                             as_of_date = NULL,
+                             half_life_days = 160,
+                             lambda = 8.0,
+                             max_iter = 6L) {
+  if (is.null(as_of_date)) {
+    as_of_date <- max(matches$match_date, na.rm = TRUE)
+  }
+  as_of_date <- as.Date(as_of_date)
+
+  df <- matches |>
+    dplyr::filter(!is.na(match_date), match_date <= as_of_date,
+                  !is.na(p1_key), !is.na(p2_key),
+                  !is.na(p1_score), !is.na(p2_score),
+                  (p1_score + p2_score) > 0L)
+
+  n_m <- nrow(df)
+  if (n_m == 0L) {
+    return(tibble::tibble(player_key = character(), bt_theta = numeric(), bt_pro_matches = integer()))
+  }
+
+  players <- sort(unique(c(df$p1_key, df$p2_key)))
+  n_p <- length(players)
+  i1 <- match(df$p1_key, players)
+  i2 <- match(df$p2_key, players)
+
+  tier_w_lut <- c(
+    major_tv = 2.0, euro_tour = 1.4, players_championship = 1.0,
+    qualifier = 0.65, challenge_tour = 0.50, development_tour = 0.45,
+    womens_series = 0.45, regional = 0.45, other = 0.45
+  )
+  tier_mu_lut <- c(
+    major_tv = 0.20, euro_tour = 0.15, players_championship = 0.05,
+    qualifier = -0.35, challenge_tour = -0.45, development_tour = -0.60,
+    womens_series = -0.80, regional = -0.70, other = -0.55
+  )
+
+  days_ago <- pmax(0, as.numeric(as_of_date - df$match_date))
+  time_w <- 0.5^(days_ago / half_life_days)
+  is_s <- if ("is_sets" %in% names(df)) as.logical(df$is_sets) else rep(FALSE, n_m)
+  tot_u <- as.numeric(df$p1_score + df$p2_score)
+  eff_n <- ifelse(is_s, pmin(22, tot_u * 2.2), pmin(14, tot_u * 0.75))
+  tw <- dplyr::coalesce(unname(tier_w_lut[as.character(df$tier)]), 0.45)
+  w <- time_w * tw * eff_n
+
+  y_win <- as.numeric(df$p1_score > df$p2_score)
+  y_shr <- as.numeric(df$p1_score) / tot_u
+  y <- 0.45 * y_win + 0.55 * y_shr
+
+  # Conservative player-level tour-tier prior mean mu0
+  is_pro <- df$tier %in% c("major_tv", "euro_tour", "players_championship")
+  pro_cnt <- tabulate(c(i1[is_pro], i2[is_pro]), nbins = n_p)
+  t_mu <- dplyr::coalesce(unname(tier_mu_lut[as.character(df$tier)]), -0.55)
+  idx_all <- c(i1, i2)
+  tw_all <- c(time_w, time_w)
+  mu_all <- c(t_mu, t_mu)
+  rs_num <- rowsum(tw_all * mu_all, idx_all, reorder = FALSE)
+  rs_den <- rowsum(tw_all, idx_all, reorder = FALSE)
+  mu_raw <- numeric(n_p)
+  mu_raw[as.integer(rownames(rs_num))] <- as.numeric(rs_num) / pmax(1e-9, as.numeric(rs_den))
+  pro_trust <- pmin(1, pro_cnt / 12)
+  mu0 <- pro_trust * mu_raw + (1 - pro_trust) * pmin(mu_raw, -0.45)
+
+  X <- Matrix::sparseMatrix(
+    i = c(seq_len(n_m), seq_len(n_m)),
+    j = c(i1, i2),
+    x = c(rep(1, n_m), rep(-1, n_m)),
+    dims = c(n_m, n_p)
+  )
+  Xt <- Matrix::t(X)
+  I_lam <- Matrix::Diagonal(n_p, x = lambda)
+
+  theta <- mu0
+  for (iter in seq_len(max_iter)) {
+    eta <- as.numeric(X %*% theta)
+    p <- stats::plogis(eta)
+    W <- w * pmax(1e-4, p * (1 - p))
+    grad <- as.numeric(Xt %*% (w * (y - p))) - lambda * (theta - mu0)
+    H <- Xt %*% (Matrix::Diagonal(n_m, x = W) %*% X) + I_lam
+    step <- as.numeric(Matrix::solve(H, grad))
+    theta <- theta + step
+    if (max(abs(step)) < 1e-5) break
+  }
+
+  tibble::tibble(
+    player_key = players,
+    bt_theta = theta,
+    bt_pro_matches = pro_cnt
+  )
+}
 
 #' Compute dynamic tier-anchored Elo ratings chronologically across all matches
 #'
 #' Processes matches in strict chronological order (zero look-ahead) with
 #' tour-tier initial ratings and tier-scaled K-factors to prevent isolated
-#' lower-tier cluster inflation (Challenge Tour, Development Tour, Women's Series).
+#' lower-tier cluster inflation.
 #'
 #' @param matches Tibble with columns `match_date`, `tier`, `p1_key`, `p2_key`,
 #'   `p1_name`, `p2_name`, `p1_score`, `p2_score`, `is_sets` (optional).
 #' @param k_base Base Elo K-factor (default `24`).
 #' @param elo_scale Elo logistic scale (default `400`).
-#' @param as_of_date Optional cutoff date; only matches strictly on or before
-#'   `as_of_date` are used.
-#' @return A list with `ratings` (final per-player Elo tibble) and `history`
-#'   (pre-match `p1_elo_pre`, `p2_elo_pre`, `p1_elo_exp` attached to each match).
+#' @param as_of_date Optional cutoff date.
+#' @return A list with `ratings` and `history`.
 #' @export
 compute_darts_elo <- function(matches,
                               k_base = DARTS_DEFAULTS$elo_k_base,
@@ -39,29 +147,15 @@ compute_darts_elo <- function(matches,
     return(list(ratings = tibble::tibble(), history = df))
   }
 
-  # Realistic tour-tier starting Elo priors (prevents lower-tier inflation)
   tier_elo_init <- c(
-    major_tv = 1560,
-    euro_tour = 1525,
-    players_championship = 1490,
-    qualifier = 1350,
-    challenge_tour = 1320,
-    development_tour = 1280,
-    womens_series = 1210,
-    regional = 1240,
-    other = 1280
+    major_tv = 1560, euro_tour = 1525, players_championship = 1490,
+    qualifier = 1350, challenge_tour = 1320, development_tour = 1280,
+    womens_series = 1210, regional = 1240, other = 1280
   )
-  # Lower-tier pools receive reduced K-factors to prevent isolated-cluster inflation
   tier_k_mult <- c(
-    major_tv = 1.35,
-    euro_tour = 1.15,
-    players_championship = 1.00,
-    qualifier = 0.65,
-    challenge_tour = 0.50,
-    development_tour = 0.45,
-    womens_series = 0.40,
-    regional = 0.45,
-    other = 0.45
+    major_tv = 1.35, euro_tour = 1.15, players_championship = 1.00,
+    qualifier = 0.65, challenge_tour = 0.50, development_tour = 0.45,
+    womens_series = 0.40, regional = 0.45, other = 0.45
   )
 
   elo_env <- new.env(hash = TRUE, parent = emptyenv())
@@ -72,7 +166,6 @@ compute_darts_elo <- function(matches,
   get_elo <- function(key, tier) {
     val <- elo_env[[key]]
     if (is.null(val)) {
-      # Conservative entry even if debut occurs via a TV Major qualifier appearance
       init <- if (tier == "major_tv") 1380 else (tier_elo_init[[tier]] %||% 1300)
       elo_env[[key]] <- init
       games_env[[key]] <- 0L
@@ -81,30 +174,19 @@ compute_darts_elo <- function(matches,
     val
   }
 
-  p1_keys <- df$p1_key
-  p2_keys <- df$p2_key
-  p1_nms <- df$p1_name
-  p2_nms <- df$p2_name
-  s1 <- as.numeric(df$p1_score)
-  s2 <- as.numeric(df$p2_score)
-  tiers <- as.character(df$tier)
-  dates <- df$match_date
+  p1_keys <- df$p1_key; p2_keys <- df$p2_key
+  p1_nms <- df$p1_name; p2_nms <- df$p2_name
+  s1 <- as.numeric(df$p1_score); s2 <- as.numeric(df$p2_score)
+  tiers <- as.character(df$tier); dates <- df$match_date
   is_sets_vec <- if ("is_sets" %in% names(df)) as.logical(df$is_sets) else rep(FALSE, n)
 
-  pre_e1 <- numeric(n)
-  pre_e2 <- numeric(n)
-  pre_exp1 <- numeric(n)
+  pre_e1 <- numeric(n); pre_e2 <- numeric(n); pre_exp1 <- numeric(n)
 
   for (i in seq_len(n)) {
-    k1 <- p1_keys[i]
-    k2 <- p2_keys[i]
-    tr <- tiers[i]
-    e1 <- get_elo(k1, tr)
-    e2 <- get_elo(k2, tr)
-    name_env[[k1]] <- p1_nms[i]
-    name_env[[k2]] <- p2_nms[i]
+    k1 <- p1_keys[i]; k2 <- p2_keys[i]; tr <- tiers[i]
+    e1 <- get_elo(k1, tr); e2 <- get_elo(k2, tr)
+    name_env[[k1]] <- p1_nms[i]; name_env[[k2]] <- p2_nms[i]
 
-    # Mild mean-reversion after long layoff (>180 days)
     d_now <- dates[i]
     if (!is.na(d_now)) {
       for (kk in c(k1, k2)) {
@@ -118,16 +200,12 @@ compute_darts_elo <- function(matches,
         }
         last_env[[kk]] <- d_now
       }
-      e1 <- elo_env[[k1]]
-      e2 <- elo_env[[k2]]
+      e1 <- elo_env[[k1]]; e2 <- elo_env[[k2]]
     }
 
     exp1 <- 1 / (1 + 10^((e2 - e1) / elo_scale))
-    pre_e1[i] <- e1
-    pre_e2[i] <- e2
-    pre_exp1[i] <- exp1
+    pre_e1[i] <- e1; pre_e2[i] <- e2; pre_exp1[i] <- exp1
 
-    # Blend binary match win with leg/set share
     actual_win <- if (s1[i] > s2[i]) 1 else if (s1[i] < s2[i]) 0 else 0.5
     score_share <- s1[i] / (s1[i] + s2[i])
     actual_blend <- 0.65 * actual_win + 0.35 * score_share
@@ -140,16 +218,14 @@ compute_darts_elo <- function(matches,
     }
     st_mult <- tier_k_mult[[tr]] %||% 0.45
 
-    g1 <- games_env[[k1]] %||% 0L
-    g2 <- games_env[[k2]] %||% 0L
+    g1 <- games_env[[k1]] %||% 0L; g2 <- games_env[[k2]] %||% 0L
     k1_eff <- k_base * st_mult * len_mult * (if (g1 < 15L) 1.3 else 1.0)
     k2_eff <- k_base * st_mult * len_mult * (if (g2 < 15L) 1.3 else 1.0)
 
     delta <- actual_blend - exp1
     elo_env[[k1]] <- e1 + k1_eff * delta
     elo_env[[k2]] <- e2 - k2_eff * delta
-    games_env[[k1]] <- g1 + 1L
-    games_env[[k2]] <- g2 + 1L
+    games_env[[k1]] <- g1 + 1L; games_env[[k2]] <- g2 + 1L
   }
 
   all_keys <- ls(elo_env)
@@ -165,35 +241,23 @@ compute_darts_elo <- function(matches,
   ) |>
     dplyr::arrange(dplyr::desc(elo))
 
-  df$p1_elo_pre <- pre_e1
-  df$p2_elo_pre <- pre_e2
-  df$p1_elo_exp <- pre_exp1
-
+  df$p1_elo_pre <- pre_e1; df$p2_elo_pre <- pre_e2; df$p1_elo_exp <- pre_exp1
   list(ratings = ratings, history = df)
 }
 
 #' Estimate time-decayed multi-dimensional player skills & composite ITG ratings
 #'
-#' Combines:
-#' 1. **Match 3-Dart Average (`avg_skill`)**: Time-decayed Empirical Bayes
-#'    average across all matches shrunk conservatively so sparse qualifiers
-#'    never inherit a Tour Card / TV Major prior from a single WC appearance.
-#' 2. **TV/Stage Delta (`stage_delta`)**: Heavily shrunk difference between
-#'    TV Major + Euro Tour stage average and floor average.
-#' 3. **Visit-by-visit PBP Skills** (when `match_pbp` is supplied):
-#'    `scoring_skill`, `first9_skill`, `finishing_cva` (Checkout Value Added),
-#'    `co_pct_skill`, `rate_180`, `hold_rate_eb`, `break_rate_eb`.
-#' 4. **Tier-Anchored Dynamic Elo (`elo`)**: From [compute_darts_elo()].
-#' 5. **Composite ITG Rating (`itg_rating`)**: Single-source-of-truth rating on
-#'    the familiar 3DA-equivalent scale, derived directly from `leg_model`
-#'    coefficients when provided!
+#' Combines DIDO-adjusted Empirical Bayes 3DA (`avg_skill`), time-decayed
+#' sparse Ridge Bradley-Terry (`bt_theta`), dynamic Elo (`elo`), visit-by-visit
+#' PBP metrics (`scoring_skill`, `first9_skill`, `finishing_cva`, `rate_180`,
+#' `hold_rate_eb`, `break_rate_eb`), and network connectivity (`pro_connectivity`)
+#' into a single-source-of-truth composite `itg_rating` on the 3DA scale.
 #'
 #' @param matches Tibble of matches.
 #' @param match_pbp Optional tibble from [compute_match_pbp_metrics()].
 #' @param as_of_date Reference date for exponential time decay.
-#' @param half_life_days Exponential decay half-life in days (default `180`).
-#' @param leg_model Optional `"darts_leg_model"` from [fit_leg_model()]; when
-#'   supplied, `itg_rating` uses the exact fitted leg-model weights!
+#' @param half_life_days Exponential decay half-life in days (default `150`).
+#' @param leg_model Optional `"darts_leg_model"` from [fit_leg_model()].
 #' @return A tibble with one row per player.
 #' @export
 estimate_player_ratings <- function(matches,
@@ -209,17 +273,16 @@ estimate_player_ratings <- function(matches,
   df <- matches |>
     dplyr::filter(!is.na(match_date), match_date <= as_of_date)
 
-  # 1. Dynamic tier-anchored Elo
-  elo_res <- compute_darts_elo(df, as_of_date = as_of_date)
-  elo_tbl <- elo_res$ratings
+  # 1. Global time-decayed Ridge Bradley-Terry + dynamic Elo
+  bt_tbl  <- compute_darts_bt(df, as_of_date = as_of_date, half_life_days = max(150, half_life_days))
+  elo_tbl <- compute_darts_elo(df, as_of_date = as_of_date)$ratings
 
-  # 2. Build long player-match table for time-decayed 3DA, DIDO offset & network connectivity
+  # 2. Long player-match table for DIDO-adjusted 3DA & connectivity
   stage_w <- DARTS_DEFAULTS$tier_stage_weight
   prior_3da_lut <- DARTS_DEFAULTS$tier_prior_3da
   dido_slugs <- DARTS_DEFAULTS$dido_tournaments
   dido_off <- DARTS_DEFAULTS$dido_avg_offset
 
-  # Core connected ProTour/Stage player pool for network centrality measurement
   pro_core_keys <- unique(c(
     df$p1_key[df$tier %in% c("major_tv", "euro_tour", "players_championship")],
     df$p2_key[df$tier %in% c("major_tv", "euro_tour", "players_championship")]
@@ -230,24 +293,20 @@ estimate_player_ratings <- function(matches,
 
   long_m <- dplyr::bind_rows(
     df |> dplyr::transmute(
-      match_id = as.character(match_id),
-      match_date, tier,
+      match_id = as.character(match_id), match_date, tier,
       is_dido = is_dido_match,
       is_sets = if ("is_sets" %in% names(df)) as.logical(is_sets) else FALSE,
-      player_key = p1_key, player_name = p1_name,
-      opp_key = p2_key,
+      player_key = p1_key, player_name = p1_name, opp_key = p2_key,
       score_for = as.numeric(p1_score), score_against = as.numeric(p2_score),
       avg = as.numeric(p1_avg) + ifelse(is_dido_match, dido_off, 0),
       opp_avg = as.numeric(p2_avg) + ifelse(is_dido_match, dido_off, 0),
       won = p1_score > p2_score
     ),
     df |> dplyr::transmute(
-      match_id = as.character(match_id),
-      match_date, tier,
+      match_id = as.character(match_id), match_date, tier,
       is_dido = is_dido_match,
       is_sets = if ("is_sets" %in% names(df)) as.logical(is_sets) else FALSE,
-      player_key = p2_key, player_name = p2_name,
-      opp_key = p1_key,
+      player_key = p2_key, player_name = p2_name, opp_key = p1_key,
       score_for = as.numeric(p2_score), score_against = as.numeric(p1_score),
       avg = as.numeric(p2_avg) + ifelse(is_dido_match, dido_off, 0),
       opp_avg = as.numeric(p1_avg) + ifelse(is_dido_match, dido_off, 0),
@@ -270,7 +329,6 @@ estimate_player_ratings <- function(matches,
     )
 
   prior_legs <- DARTS_DEFAULTS$prior_legs_avg
-
   dt <- data.table::as.data.table(long_m)
   avg_summary <- dt[, .(
     player_name = player_name[.N],
@@ -313,21 +371,17 @@ estimate_player_ratings <- function(matches,
     primary_tier = names(sort(table(tier), decreasing = TRUE))[1L]
   ), by = player_key]
 
-  # Conservative prior: sparse qualifiers (<12 pro matches) blend toward 81.5 baseline
-  # so 1 WC R1 appearance never shrinks a 78-avg qualifier up toward 93.0!
   avg_summary[, `:=`(
     pro_trust = pmin(1, n_pro_matches / 15),
     player_prior_3da = pmin(1, n_pro_matches / 15) * raw_tier_prior +
       (1 - pmin(1, n_pro_matches / 15)) * pmin(raw_tier_prior, 82.0)
   )]
-
   avg_summary[, `:=`(
     avg_skill = data.table::fifelse(
       !is.na(raw_w_avg),
       (eff_legs_total * raw_w_avg + prior_legs * player_prior_3da) / (eff_legs_total + prior_legs),
       player_prior_3da
     ),
-    # Stage delta (TV Majors + Euro Tour vs floor), shrunk heavily toward 0
     stage_delta = data.table::fifelse(
       !is.na(stage_w_avg) & !is.na(floor_w_avg) & eff_legs_stage >= 20,
       (eff_legs_stage / (eff_legs_stage + 140)) * (stage_w_avg - floor_w_avg),
@@ -337,12 +391,10 @@ estimate_player_ratings <- function(matches,
   avg_summary[, stage_delta := pmax(-3, pmin(3, stage_delta))]
 
   ratings <- tibble::as_tibble(avg_summary) |>
-    dplyr::left_join(
-      elo_tbl |> dplyr::select(player_key, elo, elo_matches, last_match_date),
-      by = "player_key"
-    )
+    dplyr::left_join(bt_tbl |> dplyr::select(player_key, bt_theta), by = "player_key") |>
+    dplyr::left_join(elo_tbl |> dplyr::select(player_key, elo, elo_matches, last_match_date), by = "player_key")
 
-  # 3. Merge time-decayed visit-by-visit PBP skills if available
+  # 3. Visit-by-visit PBP skills
   if (!is.null(match_pbp) && nrow(match_pbp) > 0L) {
     pbp_dt <- data.table::as.data.table(match_pbp)
     if (!("match_date" %in% names(pbp_dt))) {
@@ -412,53 +464,56 @@ estimate_player_ratings <- function(matches,
       )
   }
 
-  # 4. Network-connectivity Elo shrinkage + single-source-of-truth ITG rating
-  # Anchor Elo <-> 3DA scale using well-connected active pro-tier players
-  active <- ratings |> dplyr::filter(eff_legs_total >= 50, n_pro_matches >= 10, !is.na(elo), !is.na(avg_skill))
+  # 4. Network-connectivity shrinkage for bt_theta & Elo + single-source-of-truth ITG rating
+  active <- ratings |>
+    dplyr::filter(eff_legs_total >= 50, n_pro_matches >= 10, !is.na(bt_theta), !is.na(elo), !is.na(avg_skill))
   if (nrow(active) >= 20L) {
-    lm_elo <- stats::lm(avg_skill ~ elo, data = active)
-    lm_avg_to_elo <- stats::lm(elo ~ avg_skill, data = active)
-    elo_from_avg <- as.numeric(stats::predict(lm_avg_to_elo, newdata = ratings))
+    lm_bt_to_3da <- stats::lm(avg_skill ~ bt_theta, data = active)
+    lm_3da_to_bt <- stats::lm(bt_theta ~ avg_skill, data = active)
+    lm_elo_to_3da <- stats::lm(avg_skill ~ elo, data = active)
+    lm_3da_to_elo <- stats::lm(elo ~ avg_skill, data = active)
+    bt_from_avg <- as.numeric(stats::predict(lm_3da_to_bt, newdata = ratings))
+    elo_from_avg <- as.numeric(stats::predict(lm_3da_to_elo, newdata = ratings))
   } else {
-    lm_elo <- NULL
+    lm_bt_to_3da <- NULL; lm_elo_to_3da <- NULL
+    bt_from_avg <- (ratings$avg_skill - 88) * 0.10
     elo_from_avg <- 1500 + (ratings$avg_skill - 88) * 35
   }
 
-  # Disconnected regional/Dev/Challenge qualifiers shrink Elo toward avg_skill-implied Elo
-  # so they aren't artificially double-penalized by a stale lower-tier Elo starting prior!
-  pro_conn <- pmin(1, sqrt(pmin(1, ratings$n_pro_matches / 15) * pmax(0.1, dplyr::coalesce(ratings$pct_core_opp, 0))))
-  elo_raw <- ratings$elo
-  elo_adj <- pro_conn * elo_raw + (1 - pro_conn) * elo_from_avg
-  ratings$elo_raw <- elo_raw
-  ratings$pro_connectivity <- pro_conn
-  ratings$elo <- elo_adj
+  pro_conn <- pmin(1, sqrt(pmin(1, ratings$n_pro_matches / 12) * pmax(0.15, dplyr::coalesce(ratings$pct_core_opp, 0))))
+  bt_raw <- dplyr::coalesce(ratings$bt_theta, bt_from_avg)
+  elo_raw <- dplyr::coalesce(ratings$elo, elo_from_avg)
 
-  if (!is.null(lm_elo)) {
-    elo_to_3da <- as.numeric(stats::predict(lm_elo, newdata = ratings))
+  ratings$bt_theta_raw <- bt_raw
+  ratings$bt_theta <- pro_conn * bt_raw + (1 - pro_conn) * bt_from_avg
+  ratings$elo_raw <- elo_raw
+  ratings$elo <- pro_conn * elo_raw + (1 - pro_conn) * elo_from_avg
+  ratings$pro_connectivity <- pro_conn
+
+  bt_3da_equiv <- if (!is.null(lm_bt_to_3da)) {
+    as.numeric(stats::predict(lm_bt_to_3da, newdata = ratings))
   } else {
-    elo_to_3da <- 88 + (ratings$elo - 1500) / 35
+    88 + ratings$bt_theta * 10
+  }
+  elo_3da_equiv <- if (!is.null(lm_elo_to_3da)) {
+    as.numeric(stats::predict(lm_elo_to_3da, newdata = ratings))
+  } else {
+    88 + (ratings$elo - 1500) / 35
   }
 
-  # Derive exact linear combination weights from fitted leg_model if supplied
-  if (!is.null(leg_model) && isTRUE(leg_model$fitted) && leg_model$b_avg > 0) {
-    # Convert leg-model linear predictor eta into 3DA-equivalent points:
-    # eta = b_avg * avg_skill + b_elo * (elo - 1500)/100 + b_cva * finishing_cva + b_stage * stage_delta
-    # Rescale by total skill slope so 1 pt of itg_rating ~= 1 pt of 3DA
-    elo_slope_per_3da <- if (nrow(active) >= 20L) as.numeric(stats::coef(lm_elo)[["elo"]]) else (1 / 38)
-    w_avg <- leg_model$b_avg
-    w_elo <- max(0, leg_model$b_elo)
-    w_cva <- max(0, leg_model$b_cva)
-    w_stg <- max(0, leg_model$b_stage)
-    # Normalize avg + elo weights so mean scale equals 3DA
-    eff_slope <- w_avg + w_elo / (100 * max(1e-4, elo_slope_per_3da))
-    itg_raw <- (w_avg * ratings$avg_skill +
-                  (w_elo / (100 * max(1e-4, elo_slope_per_3da))) * as.numeric(elo_to_3da) +
-                  w_cva * dplyr::coalesce(ratings$finishing_cva, 0) +
-                  w_stg * dplyr::coalesce(ratings$stage_delta, 0)) / eff_slope
+  # Single-source-of-truth composite ITG rating (on 3DA-equivalent scale)
+  if (!is.null(leg_model) && isTRUE(leg_model$fitted) && (leg_model$b_avg + leg_model$b_bt) > 0) {
+    bt_per_3da <- if (!is.null(lm_bt_to_3da)) 1 / max(1e-3, as.numeric(stats::coef(lm_bt_to_3da)[["bt_theta"]])) else 0.10
+    w_a <- max(0, leg_model$b_avg)
+    w_b <- max(0, leg_model$b_bt) * bt_per_3da
+    w_c <- max(0, leg_model$b_cva)
+    w_s <- max(0, leg_model$b_stage)
+    tot_w <- max(1e-6, w_a + w_b)
+    itg_raw <- (w_a * ratings$avg_skill + w_b * bt_3da_equiv +
+                  w_c * dplyr::coalesce(ratings$finishing_cva, 0) +
+                  w_s * dplyr::coalesce(ratings$stage_delta, 0)) / tot_w
   } else {
-    itg_raw <- 0.65 * ratings$avg_skill + 0.35 * as.numeric(elo_to_3da) +
-      0.40 * dplyr::coalesce(ratings$stage_delta, 0) +
-      8.0 * dplyr::coalesce(ratings$finishing_cva, 0)
+    itg_raw <- 0.50 * ratings$avg_skill + 0.50 * bt_3da_equiv
   }
 
   ratings |>
@@ -466,9 +521,10 @@ estimate_player_ratings <- function(matches,
       finishing_cva = dplyr::coalesce(finishing_cva, 0),
       scoring_skill = dplyr::coalesce(scoring_skill, avg_skill + 4.0),
       first9_skill = dplyr::coalesce(first9_skill, avg_skill + 5.0),
-      elo_3da_equiv = as.numeric(elo_to_3da),
+      bt_3da_equiv = bt_3da_equiv,
+      elo_3da_equiv = elo_3da_equiv,
       itg_rating = as.numeric(itg_raw),
-      rating_sd = sqrt(0.85^2 + (24.0^2) / pmax(20, eff_legs_total + 12))
+      rating_sd = sqrt(0.80^2 + (24.0^2) / pmax(20, eff_legs_total + 12))
     ) |>
     dplyr::arrange(dplyr::desc(itg_rating)) |>
     dplyr::mutate(itg_rank = dplyr::row_number())
@@ -476,47 +532,46 @@ estimate_player_ratings <- function(matches,
 
 #' Fit an orthogonal logistic leg-outcome model on historical leg PBP
 #'
-#' Models `logit(P(starter wins leg)) = b0 + b_avg * d_avg + b_elo * d_elo +
+#' Models `logit(P(starter wins leg)) = b0 + b_avg * d_avg + b_bt * d_bt +
 #' b_cva * d_cva + b_stage * d_stage` directly on non-collinear raw skill
-#' differentials (no redundant composite predictor!).
+#' differentials (using time-decayed Ridge Bradley-Terry `d_bt`!).
 #'
 #' @param leg_data Optional tibble of legs with `starter_won` (0/1) and
-#'   strictly pre-match differences `d_avg`, `d_elo`, `d_cva`, `d_stage`.
-#' @param default_b_avg Default slope on `avg_skill` difference (~0.085).
-#' @param default_b_elo Default slope on `elo / 100` difference (~0.16).
-#' @param default_b_cva Default slope on `finishing_cva` difference (~0.80).
-#' @param default_b_stage Default slope on `stage_delta` difference (~0.04).
+#'   strictly pre-match differences `d_avg`, `d_bt`, `d_cva`, `d_stage`.
+#' @param default_b_avg Default slope on `avg_skill` difference (~0.055).
+#' @param default_b_bt Default slope on `bt_theta` difference (~0.55).
+#' @param default_b_cva Default slope on `finishing_cva` difference (~0.0).
+#' @param default_b_stage Default slope on `stage_delta` difference (~0.0).
 #' @param base_hold_logit Default intercept (`logit(0.60) = 0.405`).
-#' @param match_form_sd Match-day random form SD on the leg-logit scale
-#'   (captures match-to-match form correlation across legs within a match;
-#'   calibrated via out-of-sample TV Major log-loss).
+#' @param match_form_sd Match-day random form SD on leg-logit scale (legs).
+#' @param match_form_sd_sets Match-day random form SD on leg-logit scale (WC sets).
 #' @return A list of class `"darts_leg_model"`.
 #' @export
 fit_leg_model <- function(leg_data = NULL,
-                          default_b_avg = 0.085,
-                          default_b_elo = 0.16,
-                          default_b_cva = 0.80,
-                          default_b_stage = 0.04,
+                          default_b_avg = 0.055,
+                          default_b_bt = 0.55,
+                          default_b_cva = 0.0,
+                          default_b_stage = 0.0,
                           base_hold_logit = DARTS_DEFAULTS$base_hold_logit,
-                          match_form_sd = 0.18) {
+                          match_form_sd = 0.35,
+                          match_form_sd_sets = 0.35) {
   if (!is.null(leg_data) && nrow(leg_data) >= 500L) {
     fit <- stats::glm(
-      starter_won ~ d_avg + d_elo + d_cva + d_stage,
+      starter_won ~ d_avg + d_bt + d_cva + d_stage,
       data = leg_data,
       family = stats::binomial()
     )
     cf <- stats::coef(fit)
     cf[is.na(cf)] <- 0
-    # Enforce non-negative sign constraints on skill terms so noisy features never invert
     return(structure(
       list(
         b0 = unname(cf[["(Intercept)"]]),
         b_avg = max(0, unname(cf[["d_avg"]])),
-        b_elo = max(0, unname(cf[["d_elo"]])),
+        b_bt = max(0, unname(cf[["d_bt"]])),
         b_cva = max(0, unname(cf[["d_cva"]])),
         b_stage = max(0, unname(cf[["d_stage"]])),
         match_form_sd = match_form_sd,
-        match_form_sd_sets = match_form_sd,
+        match_form_sd_sets = match_form_sd_sets,
         n_obs = nrow(leg_data),
         fitted = TRUE,
         glm = fit
@@ -529,11 +584,11 @@ fit_leg_model <- function(leg_data = NULL,
     list(
       b0 = base_hold_logit,
       b_avg = default_b_avg,
-      b_elo = default_b_elo,
+      b_bt = default_b_bt,
       b_cva = default_b_cva,
       b_stage = default_b_stage,
       match_form_sd = match_form_sd,
-      match_form_sd_sets = match_form_sd,
+      match_form_sd_sets = match_form_sd_sets,
       n_obs = 0L,
       fitted = FALSE,
       glm = NULL
@@ -545,20 +600,18 @@ fit_leg_model <- function(leg_data = NULL,
 #' Predict leg hold probabilities and bull-off probability from orthogonal skills
 #'
 #' @param p1_avg,p2_avg Numeric vectors of `avg_skill`.
-#' @param p1_elo,p2_elo Numeric vectors of `elo`.
+#' @param p1_bt,p2_bt Optional numeric vectors of `bt_theta` (Ridge Bradley-Terry).
 #' @param p1_cva,p2_cva Optional numeric vectors of `finishing_cva`.
 #' @param p1_stage,p2_stage Optional numeric vectors of `stage_delta`.
 #' @param model A `"darts_leg_model"` object from [fit_leg_model()].
-#' @param form_shock Optional numeric vector of match-day / tournament-week
-#'   random form shock on the leg-logit scale (positive favors Player 1).
-#' @param bull_slope Log-odds slope for bull-off advantage per unit leg-logit
-#'   skill edge (default `0.22`).
-#' @return A list with numeric vectors `p_hold_1`, `p_hold_2`, `p_bull_1`, `eta_skill`.
+#' @param form_shock Optional numeric vector of match-day form shock on leg-logit scale.
+#' @param bull_slope Log-odds slope for bull-off advantage per unit leg-logit edge.
+#' @return A list with `p_hold_1`, `p_hold_2`, `p_bull_1`, `eta_skill`.
 #' @export
 predict_leg_probs <- function(p1_avg,
                               p2_avg,
-                              p1_elo = NULL,
-                              p2_elo = NULL,
+                              p1_bt = NULL,
+                              p2_bt = NULL,
                               p1_cva = NULL,
                               p2_cva = NULL,
                               p1_stage = NULL,
@@ -567,11 +620,11 @@ predict_leg_probs <- function(p1_avg,
                               form_shock = 0,
                               bull_slope = 0.22) {
   d_avg <- p1_avg - p2_avg
-  d_elo <- if (!is.null(p1_elo) && !is.null(p2_elo)) (p1_elo - p2_elo) / 100 else 0
+  d_bt  <- if (!is.null(p1_bt) && !is.null(p2_bt)) (p1_bt - p2_bt) else 0
   d_cva <- if (!is.null(p1_cva) && !is.null(p2_cva)) (p1_cva - p2_cva) else 0
   d_stg <- if (!is.null(p1_stage) && !is.null(p2_stage)) (p1_stage - p2_stage) else 0
 
-  eta_skill <- model$b_avg * d_avg + model$b_elo * d_elo +
+  eta_skill <- model$b_avg * d_avg + model$b_bt * d_bt +
     model$b_cva * d_cva + model$b_stage * d_stg + form_shock
 
   p_hold_1 <- stats::plogis(model$b0 + eta_skill)
@@ -582,10 +635,6 @@ predict_leg_probs <- function(p1_avg,
 }
 
 #' Predict exact (form-variance integrated) match win probability between two players
-#'
-#' Integrates the exact DP match probability over match-day form variance
-#' (`model$match_form_sd`) via 7-point Gauss-Hermite quadrature so match
-#' probabilities properly reflect real match-to-match darts variance.
 #'
 #' @param player1,player2 Character player names.
 #' @param ratings Tibble from [estimate_player_ratings()].
@@ -616,21 +665,22 @@ predict_match <- function(player1,
 
   avg1 <- if (nrow(r1) > 0L && !is.na(r1$avg_skill[1])) r1$avg_skill[1] else default_avg
   avg2 <- if (nrow(r2) > 0L && !is.na(r2$avg_skill[1])) r2$avg_skill[1] else default_avg
-  elo1 <- if (nrow(r1) > 0L && !is.na(r1$elo[1])) r1$elo[1] else 1280
-  elo2 <- if (nrow(r2) > 0L && !is.na(r2$elo[1])) r2$elo[1] else 1280
+  bt1  <- if (nrow(r1) > 0L && "bt_theta" %in% names(r1) && !is.na(r1$bt_theta[1])) r1$bt_theta[1] else -0.65
+  bt2  <- if (nrow(r2) > 0L && "bt_theta" %in% names(r2) && !is.na(r2$bt_theta[1])) r2$bt_theta[1] else -0.65
   cva1 <- if (nrow(r1) > 0L && !is.na(r1$finishing_cva[1])) r1$finishing_cva[1] else 0
   cva2 <- if (nrow(r2) > 0L && !is.na(r2$finishing_cva[1])) r2$finishing_cva[1] else 0
-  stg1 <- if (nrow(r1) > 0L && !is.na(r1$stage_delta[1])) r1$stage_delta[1] else 0
-  stg2 <- if (nrow(r2) > 0L && !is.na(r2$stage_delta[1])) r2$stage_delta[1] else 0
+  stg1 <- if (nrow(r1) > 0L && "stage_delta" %in% names(r1) && !is.na(r1$stage_delta[1])) r1$stage_delta[1] else 0
+  stg2 <- if (nrow(r2) > 0L && "stage_delta" %in% names(r2) && !is.na(r2$stage_delta[1])) r2$stage_delta[1] else 0
   itg1 <- if (nrow(r1) > 0L && !is.na(r1$itg_rating[1])) r1$itg_rating[1] else default_avg
   itg2 <- if (nrow(r2) > 0L && !is.na(r2$itg_rating[1])) r2$itg_rating[1] else default_avg
 
-  lp0 <- predict_leg_probs(avg1, avg2, elo1, elo2, cva1, cva2, stg1, stg2, model = model)
+  lp0 <- predict_leg_probs(avg1, avg2, bt1, bt2, cva1, cva2, stg1, stg2, model = model)
+  msd <- if (format == "sets") (model$match_form_sd_sets %||% model$match_form_sd %||% 0) else (model$match_form_sd %||% 0)
 
   p1 <- prob_match_integrated(
     eta_skill = lp0$eta_skill,
     b0 = model$b0,
-    match_form_sd = model$match_form_sd %||% 0,
+    match_form_sd = msd,
     format = format,
     first_to = as.integer(first_to),
     first_to_legs = as.integer(first_to_legs),
