@@ -5,3 +5,11 @@
 
 # Claude Code machine-specific permissions
 .claude/settings.local.json
+
+# Data & model caches stay out of git (published via GitHub Releases / R2)
+data-raw/raw/
+data-raw/cache/
+data-raw/output/
+*.parquet
+*.rds
+*.duckdb

@@ -1,0 +1,119 @@
+#' Live World Championship Results Fetcher
+#'
+#' Scrapes completed match results during an active PDC World Darts Championship
+#' so [simulate_wc_bracket()] can lock finished rounds and recompute live title
+#' and round-reach probabilities daily.
+#'
+#' @name live-wc
+NULL
+
+#' Fetch completed match results from the live PDC World Championship bracket
+#'
+#' Reads Wikipedia's raw wikitext bracket for `year` (e.g., `2027` for the
+#' 2026/27 Championship) and extracts every completed match across Rounds 1–7.
+#' Before the tournament starts, returns a clean 0-row tibble.
+#'
+#' @param year Edition year (default `2027L`).
+#' @return A tibble with columns `round`, `match_num`, `p1_name`, `p1_key`,
+#'   `p2_name`, `p2_key`, `score1`, `score2`, `winner_name`, `winner_key`.
+#' @export
+wc_fetch_live_results <- function(year = 2027L) {
+  url <- sprintf(
+    "https://en.wikipedia.org/w/index.php?title=%d_PDC_World_Darts_Championship&action=raw",
+    as.integer(year)
+  )
+  resp <- http_get_retry(url)
+  if (httr2::resp_status(resp) != 200L) {
+    cli::cli_abort("Failed to fetch live Wikipedia bracket for {year} (HTTP {httr2::resp_status(resp)}).")
+  }
+  parse_wc_live_wikitext(httr2::resp_body_string(resp))
+}
+
+#' Parse completed match scores from Wikipedia WC bracket wikitext
+#'
+#' @param wikitext Character scalar raw wikitext.
+#' @return A tibble of completed matches (`round`, `match_num`, `winner_key`, etc.).
+#' @export
+parse_wc_live_wikitext <- function(wikitext) {
+  empty_res <- tibble::tibble(
+    round = integer(), match_num = integer(),
+    p1_name = character(), p1_key = character(),
+    p2_name = character(), p2_key = character(),
+    score1 = integer(), score2 = integer(),
+    winner_name = character(), winner_key = character()
+  )
+
+  # Sections 1..8 hold Rounds 1..4 (8, 4, 2, 1 matches per section)
+  sec_matches <- gregexpr("===\\s*Section\\s+([1-8])\\s*===", wikitext, perl = TRUE)[[1]]
+  if (length(sec_matches) < 8L || sec_matches[1] == -1L) return(empty_res)
+
+  starts <- as.integer(sec_matches)
+  ends <- c(starts[-1] - 1L, nchar(wikitext))
+
+  fmt <- wc_format_2027()
+  rows <- list()
+
+  parse_block_round <- function(chunk, rd_tag, n_matches_in_block, global_rd, match_offset, req_sets) {
+    for (m in seq_len(n_matches_in_block)) {
+      k1 <- sprintf("%02d", 2L * m - 1L)
+      k2 <- sprintf("%02d", 2L * m)
+      get_val <- function(prefix, kk) {
+        pat <- sprintf("%s-%s%s[ \\t]*=[ \\t]*([^\\r\\n]*)", rd_tag, prefix, kk)
+        mm <- regmatches(chunk, regexec(pat, chunk, perl = TRUE))[[1]]
+        if (length(mm) >= 2L) trimws(mm[2]) else ""
+      }
+      raw_t1 <- get_val("team", k1)
+      raw_t2 <- get_val("team", k2)
+      raw_s1 <- get_val("score", k1)
+      raw_s2 <- get_val("score", k2)
+      # Only treat strictly numeric score cells (e.g. "3" or "'''3'''") as completed scores
+      clean_s1 <- gsub("'''|''|\\s+", "", raw_s1)
+      clean_s2 <- gsub("'''|''|\\s+", "", raw_s2)
+      if (!grepl("^\\d{1,2}$", clean_s1) || !grepl("^\\d{1,2}$", clean_s2)) next
+
+      t1 <- extract_wikitext_player(raw_t1)
+      t2 <- extract_wikitext_player(raw_t2)
+      s1 <- as.integer(clean_s1)
+      s2 <- as.integer(clean_s2)
+
+      if (!is.na(t1) && !is.na(t2) && !is.na(s1) && !is.na(s2) &&
+          max(s1, s2) >= req_sets && s1 != s2) {
+        w_nm <- if (s1 > s2) t1 else t2
+        rows[[length(rows) + 1L]] <<- tibble::tibble(
+          round = as.integer(global_rd),
+          match_num = as.integer(match_offset + m),
+          p1_name = t1, p1_key = make_player_key(t1),
+          p2_name = t2, p2_key = make_player_key(t2),
+          score1 = s1, score2 = s2,
+          winner_name = w_nm, winner_key = make_player_key(w_nm)
+        )
+      }
+    }
+  }
+
+  # Rounds 1..4 inside Sections 1..8
+  rd_counts <- c(8L, 4L, 2L, 1L)
+  for (s_idx in seq_len(8L)) {
+    chunk <- substr(wikitext, starts[s_idx], ends[s_idx])
+    for (rd in 1:4) {
+      n_m <- rd_counts[rd]
+      parse_block_round(
+        chunk, paste0("RD", rd), n_m, global_rd = rd,
+        match_offset = (s_idx - 1L) * n_m,
+        req_sets = fmt$first_to_sets[rd]
+      )
+    }
+  }
+
+  # Finals section (QF = RD1, SF = RD2, F = RD3 in the === Finals === 8-team bracket)
+  fin_pos <- regexpr("===\\s*Finals\\s*===", wikitext, perl = TRUE)
+  if (fin_pos > 0L) {
+    fin_chunk <- substr(wikitext, fin_pos, min(nchar(wikitext), fin_pos + 12000L))
+    parse_block_round(fin_chunk, "RD1", 4L, global_rd = 5L, match_offset = 0L, req_sets = fmt$first_to_sets[5])
+    parse_block_round(fin_chunk, "RD2", 2L, global_rd = 6L, match_offset = 0L, req_sets = fmt$first_to_sets[6])
+    parse_block_round(fin_chunk, "RD3", 1L, global_rd = 7L, match_offset = 0L, req_sets = fmt$first_to_sets[7])
+  }
+
+  if (length(rows) == 0L) return(empty_res)
+  dplyr::bind_rows(rows) |> dplyr::arrange(round, match_num)
+}
