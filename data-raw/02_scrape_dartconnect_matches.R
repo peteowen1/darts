@@ -6,14 +6,15 @@
 #     Q-School, CDC, ANZ Premier League, DPA, DPNZ, Nordic & Baltic, China Champ/ProTour,
 #     Asian Tour, Europe Super League, Latin America, African qualifiers
 
-devtools::load_all("C:/dev/darts")
+pkg_root <- if (file.exists("DESCRIPTION")) "." else "C:/dev/darts"
+devtools::load_all(pkg_root)
 library(dplyr)
 library(arrow)
 library(httr2)
 library(jsonlite)
 library(cli)
 
-cache_dir <- "C:/dev/darts/data-raw/cache"
+cache_dir <- file.path(pkg_root, "data-raw/cache")
 dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
 
 sess <- dc_session("pdc")

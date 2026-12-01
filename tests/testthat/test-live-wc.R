@@ -26,3 +26,14 @@ test_that("parse_wc_live_wikitext ignores blank scores and locks real completed 
   expect_equal(res$score1[1], 3L)
   expect_equal(res$score2[1], 1L)
 })
+
+test_that("extract_wikitext_player handles #invoke:DartsRankings|PDCFlag with live avg=", {
+  expect_equal(
+    darts:::extract_wikitext_player("{{#invoke:DartsRankings|PDCFlag|Luke Littler|avg=101.54}}"),
+    "Luke Littler"
+  )
+  expect_equal(
+    darts:::extract_wikitext_player("{{#invoke:DartsRankings|PDCFlag|Gian van Veen|avg=97.81}}"),
+    "Gian van Veen"
+  )
+})

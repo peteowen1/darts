@@ -8,13 +8,14 @@
 #    visit-by-visit R1 props (all 64 matches), Top-64 pairwise matrix, Betfair benchmark
 # 6. Exports all 8 ITG R2-ready parquets (verified zero int64)
 
-devtools::load_all("C:/dev/darts")
+pkg_root <- if (file.exists("DESCRIPTION")) "." else "C:/dev/darts"
+devtools::load_all(pkg_root)
 library(dplyr)
 library(arrow)
 library(cli)
 
-cache_dir <- "C:/dev/darts/data-raw/cache"
-out_dir <- "C:/dev/darts/data-raw/output"
+cache_dir <- file.path(pkg_root, "data-raw/cache")
+out_dir <- file.path(pkg_root, "data-raw/output")
 itg_dir <- file.path(out_dir, "itg_r2")
 dir.create(itg_dir, recursive = TRUE, showWarnings = FALSE)
 
@@ -253,45 +254,51 @@ print(
   n = 20, width = 140
 )
 
-# 7. Liquid Betfair Exchange benchmark (v4!)
-bf <- read_parquet(file.path(cache_dir, "betfair_prices.parquet"))
-bfm <- read_parquet(file.path(cache_dir, "betfair_markets.parquet"))
-wc_win_mid <- bfm |> filter(grepl("Winner", market, ignore.case = TRUE)) |>
-  arrange(desc(matched)) |> slice(1) |> pull(market_id)
+# 7. Liquid Betfair Exchange benchmark (v4, skipped if Betfair cache not present e.g. on CI)
+bf_file  <- file.path(cache_dir, "betfair_prices.parquet")
+bfm_file <- file.path(cache_dir, "betfair_markets.parquet")
+if (file.exists(bf_file) && file.exists(bfm_file)) {
+  bf <- read_parquet(bf_file)
+  bfm <- read_parquet(bfm_file)
+  wc_win_mid <- bfm |> filter(grepl("Winner", market, ignore.case = TRUE)) |>
+    arrange(desc(matched)) |> slice(1) |> pull(market_id)
 
-bf_out <- bf |>
-  filter(market_id == wc_win_mid, !is.na(price), !is.na(lay), price > 1, lay > 1, (lay / price) <= 2.2) |>
-  mutate(player_key = make_player_key(normalize_player_name(selection)),
-         bf_mid_odds = 0.5 * (price + lay), bf_raw_p = 1 / bf_mid_odds)
+  bf_out <- bf |>
+    filter(market_id == wc_win_mid, !is.na(price), !is.na(lay), price > 1, lay > 1, (lay / price) <= 2.2) |>
+    mutate(player_key = make_player_key(normalize_player_name(selection)),
+           bf_mid_odds = 0.5 * (price + lay), bf_raw_p = 1 / bf_mid_odds)
 
-comp_out <- wc_sim$summary |>
-  inner_join(bf_out |> select(player_key, bf_mid_odds, bf_raw_p), by = "player_key") |>
-  arrange(desc(bf_raw_p)) |>
-  mutate(edge_pp = 100 * (p_Winner - bf_raw_p))
+  comp_out <- wc_sim$summary |>
+    inner_join(bf_out |> select(player_key, bf_mid_odds, bf_raw_p), by = "player_key") |>
+    arrange(desc(bf_raw_p)) |>
+    mutate(edge_pp = 100 * (p_Winner - bf_raw_p))
 
-cat("\n--- v4 Outright Winner vs Liquid Betfair Exchange (n=", nrow(comp_out), ") ---\n", sep = "")
-print(
-  comp_out |>
-    transmute(player_name, rating = round(itg_rating, 1),
-              model_pct = round(100 * p_Winner, 2), bf_pct = round(100 * bf_raw_p, 2),
-              model_odds = round(odds_Winner, 2), bf_mid = round(bf_mid_odds, 2),
-              edge_pp = round(edge_pp, 2)) |>
-    head(15),
-  n = 15, width = 120
-)
-cli_alert_success("v4 Liquid Outright: r = {round(cor(comp_out$p_Winner, comp_out$bf_raw_p), 4)} | MAE = {round(mean(abs(comp_out$edge_pp)), 2)} pp")
+  cat("\n--- v4 Outright Winner vs Liquid Betfair Exchange (n=", nrow(comp_out), ") ---\n", sep = "")
+  print(
+    comp_out |>
+      transmute(player_name, rating = round(itg_rating, 1),
+                model_pct = round(100 * p_Winner, 2), bf_pct = round(100 * bf_raw_p, 2),
+                model_odds = round(odds_Winner, 2), bf_mid = round(bf_mid_odds, 2),
+                edge_pp = round(edge_pp, 2)) |>
+      head(15),
+    n = 15, width = 120
+  )
+  cli_alert_success("v4 Liquid Outright: r = {round(cor(comp_out$p_Winner, comp_out$bf_raw_p), 4)} | MAE = {round(mean(abs(comp_out$edge_pp)), 2)} pp")
 
-bf_r1 <- bf |>
-  filter(market == "Match Odds", !is.na(price), !is.na(lay), price > 1, lay > 1, (lay / price) <= 2.2) |>
-  mutate(sel_key = make_player_key(normalize_player_name(selection)),
-         p_mid = 1 / (0.5 * (price + lay))) |>
-  group_by(market_id) |> filter(n() == 2L) |>
-  mutate(bf_fair_p = p_mid / sum(p_mid)) |> ungroup()
+  bf_r1 <- bf |>
+    filter(market == "Match Odds", !is.na(price), !is.na(lay), price > 1, lay > 1, (lay / price) <= 2.2) |>
+    mutate(sel_key = make_player_key(normalize_player_name(selection)),
+           p_mid = 1 / (0.5 * (price + lay))) |>
+    group_by(market_id) |> filter(n() == 2L) |>
+    mutate(bf_fair_p = p_mid / sum(p_mid)) |> ungroup()
 
-comp_r1 <- wc_sim$r1_matchups |>
-  inner_join(bf_r1 |> select(p1_key = sel_key, bf_fair_p, matched), by = "p1_key") |>
-  mutate(diff_pp = 100 * (p1_win_exact - bf_fair_p))
-cli_alert_success("v4 Liquid R1 Match Odds (n={nrow(comp_r1)}): r = {round(cor(comp_r1$p1_win_exact, comp_r1$bf_fair_p), 4)} | MAE = {round(mean(abs(comp_r1$diff_pp)), 2)} pp | Bias = {round(mean(comp_r1$diff_pp), 2)} pp")
+  comp_r1 <- wc_sim$r1_matchups |>
+    inner_join(bf_r1 |> select(p1_key = sel_key, bf_fair_p, matched), by = "p1_key") |>
+    mutate(diff_pp = 100 * (p1_win_exact - bf_fair_p))
+  cli_alert_success("v4 Liquid R1 Match Odds (n={nrow(comp_r1)}): r = {round(cor(comp_r1$p1_win_exact, comp_r1$bf_fair_p), 4)} | MAE = {round(mean(abs(comp_r1$diff_pp)), 2)} pp | Bias = {round(mean(comp_r1$diff_pp), 2)} pp")
+} else {
+  cli_alert_info("Betfair cache not found; skipping Betfair Exchange benchmark.")
+}
 
 # 8. Visit-by-visit 501 R1 props (all 64 matches) & Top-64 Pairwise Matrix
 cli_h1("7. Generating visit-by-visit R1 props & Top-64 pairwise matrix")

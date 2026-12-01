@@ -2,12 +2,13 @@
 # Backfills ALL 2026 DartConnect PDC series groups (Players Championship 1..34,
 # Challenge Tour, Development Tour, Women's Series) with exact start_dates!
 
-devtools::load_all("C:/dev/darts")
+pkg_root <- if (file.exists("DESCRIPTION")) "." else "C:/dev/darts"
+devtools::load_all(pkg_root)
 library(dplyr)
 library(arrow)
 library(cli)
 
-cache_dir <- "C:/dev/darts/data-raw/cache"
+cache_dir <- file.path(pkg_root, "data-raw/cache")
 cache_file <- file.path(cache_dir, "dc_matches_raw.parquet")
 
 sess <- dc_session("pdc")

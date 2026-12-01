@@ -124,8 +124,8 @@ parse_wc_draw_wikitext <- function(wikitext) {
     for (k in seq_len(16L)) {
       slot_counter <- slot_counter + 1L
       kk <- sprintf("%02d", k)
-      pat_team <- sprintf("RD1-team%s\\s*=\\s*([^\\r\\n]+)", kk)
-      pat_seed <- sprintf("RD1-seed%s\\s*=\\s*([^\\r\\n]+)", kk)
+      pat_team <- sprintf("RD1-team%s[ \\t]*=[ \\t]*([^\\r\\n]*)", kk)
+      pat_seed <- sprintf("RD1-seed%s[ \\t]*=[ \\t]*([^\\r\\n]*)", kk)
 
       m_team <- regmatches(chunk, regexec(pat_team, chunk, perl = TRUE))[[1]]
       m_seed <- regmatches(chunk, regexec(pat_seed, chunk, perl = TRUE))[[1]]
@@ -133,9 +133,9 @@ parse_wc_draw_wikitext <- function(wikitext) {
       raw_team <- if (length(m_team) >= 2L) trimws(m_team[2]) else NA_character_
       raw_seed <- if (length(m_seed) >= 2L) trimws(m_seed[2]) else NA_character_
 
-      # Clean {{PDCFlag|Luke Littler|avg=}} or {{flagicon|...}} [[Player Name]]
+      # Clean {{PDCFlag|Luke Littler|avg=}}, {{#invoke:DartsRankings|PDCFlag|...}}, or [[Player]]
       clean_nm <- extract_wikitext_player(raw_team)
-      seed_int <- safe_int(gsub("[^0-9]", "", raw_seed))
+      seed_int <- if (!is.na(raw_seed) && grepl("^\\d{1,2}$", raw_seed)) as.integer(raw_seed) else NA_integer_
 
       rows[[slot_counter]] <- tibble::tibble(
         slot = slot_counter,
@@ -160,8 +160,8 @@ parse_wc_draw_wikitext <- function(wikitext) {
 #' @keywords internal
 extract_wikitext_player <- function(x) {
   if (is.na(x) || !nzchar(x)) return(NA_character_)
-  # Pattern 1: {{PDCFlag|Player Name|...}} or {{flagathlete|[[Player Name]]|...}}
-  m1 <- regmatches(x, regexec("\\{\\{\\s*(?:PDCFlag|PDCflag)\\s*\\|\\s*([^|\\}]+)", x, perl = TRUE))[[1]]
+  # Pattern 1: {{PDCFlag|Player Name|...}} or {{#invoke:DartsRankings|PDCFlag|Player Name|avg=...}}
+  m1 <- regmatches(x, regexec("\\{\\{\\s*(?:#invoke:[^|]+\\|\\s*)?(?:PDCFlag|PDCflag)\\s*\\|\\s*([^|\\}]+)", x, perl = TRUE))[[1]]
   if (length(m1) >= 2L) {
     nm <- m1[2]
   } else {

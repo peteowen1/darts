@@ -6,13 +6,14 @@
 #   4. PDC TV Major match results + 3DA (Mastercaller, 2022-2026)
 #   5. Live Betfair World Championship match & outright odds (oddsdata)
 
-devtools::load_all("C:/dev/darts")
+pkg_root <- if (file.exists("DESCRIPTION")) "." else "C:/dev/darts"
+devtools::load_all(pkg_root)
 library(dplyr)
 library(arrow)
 library(cli)
 
-cache_dir <- "C:/dev/darts/data-raw/cache"
-raw_odds_dir <- "C:/dev/darts/data-raw/raw/odds"
+cache_dir <- file.path(pkg_root, "data-raw/cache")
+raw_odds_dir <- file.path(pkg_root, "data-raw/raw/odds")
 dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
 dir.create(raw_odds_dir, recursive = TRUE, showWarnings = FALSE)
 
