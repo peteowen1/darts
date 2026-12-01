@@ -73,16 +73,44 @@ simulate_wc_bracket <- function(draw,
       major_exp = dplyr::coalesce(major_exp, 0)
     )
 
-  # Pre-compute each player's baseline leg-logit skill contribution
+  # Optional live within-tournament momentum update when completed_results includes live 3DAs
+  # Empirically validated across 2,497 TV Major next-round performances (t=+17.52, z=+3.34, ratio ~0.15)
+  if (!is.null(completed_results) && nrow(completed_results) > 0L &&
+      all(c("p1_key", "p2_key", "p1_avg", "p2_avg") %in% names(completed_results))) {
+    live_avgs <- dplyr::bind_rows(
+      completed_results |> dplyr::transmute(player_key = p1_key, avg = as.numeric(p1_avg)),
+      completed_results |> dplyr::transmute(player_key = p2_key, avg = as.numeric(p2_avg))
+    ) |>
+      dplyr::filter(!is.na(player_key), !is.na(avg), avg >= 50, avg <= 130) |>
+      dplyr::group_by(player_key) |>
+      dplyr::summarise(live_n = dplyr::n(), live_avg = mean(avg), .groups = "drop")
+    if (nrow(live_avgs) > 0L) {
+      dr <- dr |>
+        dplyr::left_join(live_avgs, by = "player_key") |>
+        dplyr::mutate(
+          live_delta = dplyr::if_else(
+            !is.na(live_avg),
+            pmax(-2.5, pmin(2.5, 0.15 * (live_n / (live_n + 1)) * (live_avg - avg_skill))),
+            0
+          ),
+          avg_skill = avg_skill + live_delta
+        )
+    }
+  }
+
+  # Pre-compute each player's baseline leg-logit skill contribution (with v6 eta_scale!)
   b_maj <- model$b_major_exp %||% 0
-  base_eta <- model$b_avg * dr$avg_skill +
-    model$b_bt * dr$bt_theta +
-    model$b_cva * dr$finishing_cva +
-    model$b_stage * dr$stage_delta +
-    b_maj * dr$major_exp
+  eta_sc <- model$eta_scale %||% 1.0
+  base_eta <- eta_sc * (
+    model$b_avg * dr$avg_skill +
+      model$b_bt * dr$bt_theta +
+      model$b_cva * dr$finishing_cva +
+      model$b_stage * dr$stage_delta +
+      b_maj * dr$major_exp
+  )
 
   # Tournament-week + epistemic skill draw on leg-logit scale
-  eta_per_3da <- max(0.08, model$b_avg + 0.10 * model$b_bt)
+  eta_per_3da <- max(0.08, model$b_avg + 0.10 * model$b_bt) * eta_sc
   if (uncertainty_scale > 0) {
     eta_mat <- matrix(base_eta, nrow = 128L, ncol = n_sims) +
       matrix(

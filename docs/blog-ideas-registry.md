@@ -24,7 +24,8 @@ A living editorial and quantitative research backlog powered by our **`94,046`-m
 | 9 | **The "First-Leg Advantage": How Much Is Winning the Bull Worth Across Bo5 to Bo13?** | `RESEARCH` | Exact DP math of throwing first in Set 1 (`62.3%` hold rate) vs deciding-set tiebreak rules (`win by 2` up to `5-5` sudden death) | Mid-WC (QF/SF) |
 | 10 | **How Much Does a Single Hot Weekend Mean? Fast Form vs. Structural Skill in Darts** | `RESEARCH` | Why `50/50` (`30d` fast / `150d` structural) beats both pure 12-month averages and overreacting to one Euro Tour run | Post-WC / Tour |
 | 11 | **The "9-Darter Economy" & Scoring Ceilings: How Often Should Ally Pally See a Perfect Leg?** | `RESEARCH` | Exact visit-by-visit simulation of 9-darter, 12-darter, and 170-checkout frequencies across the 127-match WC bracket | During WC |
-| 12 | **Do Big-Stage Players Really Exist? Testing the "TV Stage Delta" Across 3,366 Major Matches** | `RESEARCH` | Floor (`+0.56` avg) vs TV stage (`stage_delta`), separating true TV risers from narrative myth | Post-WC / Premier League |
+| 12 | **Do Big-Stage Players Really Exist? Testing the "TV Stage Delta" Across 3,366 Major Matches** | `READY` | **YES (`r = +0.291`, `n = 77` pros)**! Consistent TV risers (**Littler `+4.38/+1.84`**, **Aspinall `+1.55/+2.52`**, **van Veen `+1.52/+1.44`**) vs floor droppers (**Searle `−2.01/−1.46`**, **Gilding `−1.76/−1.75`**) | Pre-WC / Premier League |
+| 13 | **The Real Hot-Hand in Darts: Within-Tournament Momentum vs. Leg-to-Leg Streaks** | `READY` | Within-tournament surge predicts next-round 3DA (`t = +17.52`, `p = 6.7e-65`) & wins (`p = 0.0006`!), while leg-to-leg correlation is flat (`r ≈ +0.022` across Lags 1–8) — proving whole-match/whole-week form! | During WC (R2–QF) |
 
 ---
 
@@ -108,7 +109,26 @@ A living editorial and quantitative research backlog powered by our **`94,046`-m
 - **#9 Bull-Off Advantage Math**: Exact DP curves of `P(Win | Throw First) − P(Win | Throw Second)` across `Bo5`, `Bo7`, `Bo9`, `Bo11`, `Bo13` and why throwing first matters *less* in even-set tiebreak formats than fans assume.
 - **#10 Fast Form vs Structural Skill**: Rolling half-life study showing why `50%` 30-day + `50%` 150-day decay beats both slow 12-month OoM rankings and hot-hand chasing.
 - **#11 9-Darter & Big-Fish Economy**: Simulate expected 9-darters and 170 checkouts across all 127 matches of the 2026/27 WC from our visit-by-visit engine.
-- **#12 Do "Big-Stage Players" Really Exist?**: Split-half reliability test of `stage_delta` (TV Major 3DA minus Floor 3DA) across 3,366 TV Major matches — is big-stage elevation a real trait or small-sample folklore?
+
+---
+
+### 12. Do Big-Stage Players Really Exist? Testing the "TV Stage Delta" Across 3,366 Major Matches
+- **Status**: `READY`
+- **Thesis**: Unlike deciding-leg "clutch" (which is noise at `r = 0.063`), **TV-stage elevation is real**! Across `77` pros with ≥8 TV/ET matches AND ≥20 floor matches in BOTH 2023–H1 2025 and H2 2025–2026, `stage_delta = TV_avg − Floor_avg` persists at **`r = +0.291`** (overall mean `−0.55` pts, SD `1.79` pts).
+  - **Consistent TV Risers (both halves)**: **Luke Littler** (`+4.38 / +1.84` over `320` TV matches), **Nathan Aspinall** (`+1.55 / +2.52`, `288` TV matches), **Gian van Veen** (`+1.52 / +1.44`, `225` TV matches), **Niko Springer** (`+2.15 / +1.13`), **Andy Baetens** (`+3.22 / +2.61`).
+  - **Consistent Floor-to-Stage Droppers (both halves)**: **Ryan Searle** (`−2.01 / −1.46`, `164` TV matches), **Andrew Gilding** (`−1.76 / −1.75`, `142` TV matches), **Brendan Dolan** (`−2.34 / −3.39`), **Bradley Brooks** (`−2.36 / −3.95`), **Ryan Meikle** (`−3.01 / −2.41`), **Christian Kist** (`−5.36 / −2.96`).
+- **Visuals**: Dumbbell / quadrant chart of H1 Stage Delta vs H2 Stage Delta (`r = 0.291`), contrasting Littler/Aspinall/van Veen against Searle/Gilding/Dolan.
+- **Source**: `scratch/04_advanced_hypotheses_audit.R` + live `ratings.parquet` (`stage_delta`).
+
+---
+
+### 13. The Real Hot-Hand in Darts: Within-Tournament Momentum vs. Leg-to-Leg Streaks
+- **Status**: `READY`
+- **Thesis**: Does "hot-hand" exist in darts? **Yes — on the match/tournament timescale, NOT the single-leg timescale!**
+  - **Within-tournament momentum is huge**: Controlling for pre-event season average, throwing above baseline in earlier rounds of the same event predicts **next-round 3DA** (`+0.354`, `t = +17.52`, `p = 6.7e-65` across `2,497` TV Major rounds; `+0.124`, `t = +5.81` across `2,830` Euro Tour rounds) AND **next-round match wins** (`z = +3.34`, `p = 0.00085` on TV Majors; `z = +3.44`, `p = 0.00057` on Euro Tour!).
+  - **Within-match leg-to-leg correlation is completely flat**: Across `159,229` consecutive leg-pairs, scoring correlation is `+0.022` at Lag 1, `+0.037` at Lag 2 (same thrower!), `+0.023` at Lag 3, `+0.019` at Lag 5, and `+0.022` at Lag 8 — proving form is a **steady match-day/tournament-week state** (mechanics, comfort with the stage/oche, new darts), not a 1-leg adrenaline spike!
+- **Visuals**: Flat autocorrelation curve (Lags 1–8) paired with the next-round win-probability lift curve from within-tournament 3DA surge.
+- **Source**: `scratch/04_advanced_hypotheses_audit.R`.
 
 ---
 
