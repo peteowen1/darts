@@ -32,7 +32,6 @@ Suggests:
     ggplot2,
     glmnet,
     knitr,
-    oddsdata,
     piggyback,
     rmarkdown,
     roxygen2,
