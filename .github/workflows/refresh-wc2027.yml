@@ -36,7 +36,7 @@ jobs:
           npm install -g wrangler@4
           mkdir -p data-raw/cache
           if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            for f in mastercaller_majors.parquet mastercaller_eurotour.parquet dc_matches_raw.parquet dc_pbp_legs.parquet dc_pbp_visits.parquet; do
+            for f in mastercaller_majors.parquet mastercaller_eurotour.parquet mastercaller_worldseries.parquet dc_matches_raw.parquet dc_pbp_legs.parquet dc_pbp_visits.parquet; do
               wrangler r2 object get "inthegame-data/darts/_cache/${f}" --file="data-raw/cache/${f}" --remote || true
             done
           fi
@@ -63,7 +63,7 @@ jobs:
             bn=$(basename "$f")
             wrangler r2 object put "inthegame-data/darts/${bn}" --file="$f" --content-type="application/vnd.apache.parquet" --cache-control="public, max-age=300" --remote
           done
-          for f in mastercaller_majors.parquet mastercaller_eurotour.parquet dc_matches_raw.parquet dc_pbp_legs.parquet dc_pbp_visits.parquet; do
+          for f in mastercaller_majors.parquet mastercaller_eurotour.parquet mastercaller_worldseries.parquet dc_matches_raw.parquet dc_pbp_legs.parquet dc_pbp_visits.parquet; do
             if [ -f "data-raw/cache/${f}" ]; then
               wrangler r2 object put "inthegame-data/darts/_cache/${f}" --file="data-raw/cache/${f}" --content-type="application/octet-stream" --remote
             fi

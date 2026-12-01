@@ -25,6 +25,33 @@ pbp_m   <- read_parquet(file.path(out_dir, "match_pbp_metrics.parquet"))
 visits  <- read_parquet(file.path(cache_dir, "dc_pbp_visits.parquet"))
 leg_mod <- readRDS(file.path(out_dir, "leg_model_final.rds"))
 
+# Merge optional 2019-2026 Mastercaller backfills so 2021-2026 prop markets match cleanly
+extra_mc <- list()
+for (f_mc in c("mastercaller_majors_2019_2021.parquet",
+               "mastercaller_eurotour_2021_2024.parquet",
+               "mastercaller_worldseries.parquet")) {
+  fp <- file.path(cache_dir, f_mc)
+  if (file.exists(fp)) {
+    extra_mc[[length(extra_mc) + 1L]] <- read_parquet(fp) |>
+      transmute(
+        match_id = as.character(match_id), source = "mastercaller", tournament = as.character(tournament),
+        year = as.integer(year), tier = as.character(tier), round = as.character(round),
+        match_date = as.Date(match_date),
+        p1_name = normalize_player_name(p1_name), p1_key = make_player_key(p1_name),
+        p1_score = as.integer(p1_score), p1_avg = as.numeric(p1_avg),
+        p2_name = normalize_player_name(p2_name), p2_key = make_player_key(p2_name),
+        p2_score = as.integer(p2_score), p2_avg = as.numeric(p2_avg),
+        is_sets = as.logical(is_sets)
+      ) |>
+      filter(!is.na(match_date), !is.na(p1_score), !is.na(p2_score), p1_score != p2_score)
+  }
+}
+if (length(extra_mc) > 0L) {
+  all_m <- bind_rows(all_m, bind_rows(extra_mc)) |>
+    distinct(match_id, .keep_all = TRUE) |>
+    arrange(match_date)
+}
+
 # Attach match_date to visits for strict zero-leakage filtering
 v_dates <- all_m |> distinct(match_id, match_date)
 visits_dated <- visits |> left_join(v_dates, by = "match_id")

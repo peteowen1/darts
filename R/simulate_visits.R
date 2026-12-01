@@ -491,5 +491,9 @@ sim_match_visits <- function(player1,
     p2_sim_3da = 3 * sum(pool_h1$p2_pts + pool_h2$p2_pts) / sum(pool_h1$p2_darts + pool_h2$p2_darts)
   )
 
-  list(summary = summary_row, scorelines = score_tbl)
+  list(
+    summary = summary_row,
+    scorelines = score_tbl,
+    sims = list(p1_180s = m180_1, p2_180s = m180_2)
+  )
 }
