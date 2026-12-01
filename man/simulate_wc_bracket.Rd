@@ -13,8 +13,8 @@ simulate_wc_bracket(
   uncertainty_scale = 0.85,
   completed_results = NULL,
   seed = 2027L,
-  default_avg = 84.5,
-  default_bt = -0.25,
+  default_avg = 83,
+  default_bt = -0.35,
   default_sd = 4.5
 )
 }

@@ -19,16 +19,16 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: data-raw/cache
-          key: darts-cache-v1-${{ github.run_id }}
+          key: darts-cache-v2-${{ github.run_id }}
           restore-keys: |
-            darts-cache-v1-
+            darts-cache-v2-
       - uses: r-lib/actions/setup-r@v2
         with:
           use-public-rspm: true
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           extra-packages: any::devtools, any::arrow, any::cli, any::dplyr, any::Matrix, any::httr2, any::jsonlite, any::data.table
-      - name: Install Wrangler & hydrate DartConnect baseline cache from R2
+      - name: Install Wrangler & hydrate baseline cache from R2
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -36,10 +36,8 @@ jobs:
           npm install -g wrangler@4
           mkdir -p data-raw/cache
           if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            for f in dc_matches_raw.parquet dc_pbp_legs.parquet dc_pbp_visits.parquet; do
-              if [ ! -f "data-raw/cache/${f}" ]; then
-                wrangler r2 object get "inthegame-data/darts/_cache/${f}" --file="data-raw/cache/${f}" --remote || true
-              fi
+            for f in mastercaller_majors.parquet mastercaller_eurotour.parquet dc_matches_raw.parquet dc_pbp_legs.parquet dc_pbp_visits.parquet; do
+              wrangler r2 object get "inthegame-data/darts/_cache/${f}" --file="data-raw/cache/${f}" --remote || true
             done
           fi
       - name: Run full darts refresh & live WC simulation
@@ -65,7 +63,7 @@ jobs:
             bn=$(basename "$f")
             wrangler r2 object put "inthegame-data/darts/${bn}" --file="$f" --content-type="application/octet-stream" --remote
           done
-          for f in dc_matches_raw.parquet dc_pbp_legs.parquet dc_pbp_visits.parquet; do
+          for f in mastercaller_majors.parquet mastercaller_eurotour.parquet dc_matches_raw.parquet dc_pbp_legs.parquet dc_pbp_visits.parquet; do
             if [ -f "data-raw/cache/${f}" ]; then
               wrangler r2 object put "inthegame-data/darts/_cache/${f}" --file="data-raw/cache/${f}" --content-type="application/octet-stream" --remote
             fi

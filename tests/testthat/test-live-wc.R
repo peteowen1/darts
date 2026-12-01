@@ -37,3 +37,27 @@ test_that("extract_wikitext_player handles #invoke:DartsRankings|PDCFlag with li
     "Gian van Veen"
   )
 })
+
+test_that("parse_wc_live_wikitext parses unpadded Finals 8TeamBracket (QF/SF/Final)", {
+  secs <- paste(sprintf("=== Section %d ===\n| RD1-score01=\n", 1:8), collapse = "\n")
+  finals <- paste(
+    "===Finals===",
+    "| RD1-team1 = {{#invoke:DartsRankings|PDCFlag|Luke Littler|avg=100.04}}",
+    "| RD1-score1 = 5",
+    "| RD1-team2 = {{#invoke:DartsRankings|PDCFlag|Krzysztof Ratajski|avg=96.75}}",
+    "| RD1-score2 = 0",
+    "| RD2-team1 = {{#invoke:DartsRankings|PDCFlag|Luke Littler|avg=105.35}}",
+    "| RD2-score1 = 6",
+    "| RD2-team2 = {{#invoke:DartsRankings|PDCFlag|Ryan Searle|avg=93.31}}",
+    "| RD2-score2 = 1",
+    "| RD3-team1 = {{#invoke:DartsRankings|PDCFlag|Luke Littler|avg=106.00}}",
+    "| RD3-score1 = 7",
+    "| RD3-team2 = {{#invoke:DartsRankings|PDCFlag|Gian van Veen|avg=99.00}}",
+    "| RD3-score2 = 1",
+    sep = "\n"
+  )
+  res <- parse_wc_live_wikitext(paste(secs, finals, sep = "\n"))
+  expect_equal(nrow(res), 3L)
+  expect_equal(res$round, c(5L, 6L, 7L))
+  expect_equal(res$winner_key, c("luke littler", "luke littler", "luke littler"))
+})

@@ -54,6 +54,75 @@ bf_historic_my_data <- function(ssoid = NULL,
   if (is.data.frame(parsed)) tibble::as_tibble(parsed) else tibble::tibble()
 }
 
+#' Query available filter options (`GetCollectionOptions`) for a Betfair date range
+#'
+#' Useful for discovering exact `marketTypesCollection` names (e.g. Darts-only
+#' market types such as `MOST_180S`, `HIGHEST_CHECKOUT`, `TOTAL_180S`) so you
+#' can pre-filter `Other Sports` to Darts `eventId`s before downloading.
+#'
+#' @param from_date,to_date Date or `YYYY-MM-DD` strings.
+#' @param sport Package sport name (default `"Other Sports"`).
+#' @param plan Package tier name (default `"Basic Plan"`).
+#' @param ssoid Betfair session token. Defaults to `Sys.getenv("BETFAIR_SSOID")`.
+#' @param base_url Historical Data API root.
+#' @return Named list returned by Betfair (`marketTypesCollection`, `countriesCollection`, `fileTypeCollection`).
+#' @export
+bf_historic_collection_options <- function(from_date = "2025-12-01",
+                                           to_date = "2025-12-31",
+                                           sport = "Other Sports",
+                                           plan = "Basic Plan",
+                                           ssoid = NULL,
+                                           base_url = "https://historicdata.betfair.com.au/api") {
+  tok <- bf_get_ssoid(ssoid)
+  d_start <- as.Date(from_date)
+  d_end   <- as.Date(to_date)
+  body <- list(
+    sport = sport,
+    plan = plan,
+    fromDay = as.integer(format(d_start, "%d")),
+    fromMonth = as.integer(format(d_start, "%m")),
+    fromYear = as.integer(format(d_start, "%Y")),
+    toDay = as.integer(format(d_end, "%d")),
+    toMonth = as.integer(format(d_end, "%m")),
+    toYear = as.integer(format(d_end, "%Y")),
+    eventId = NULL,
+    eventName = NULL,
+    marketTypesCollection = list(),
+    countriesCollection = list(),
+    fileTypeCollection = list("M")
+  )
+  # Betfair uses GetCollectionOptions (singular); fall back to plural if needed
+  for (ep in c("GetCollectionOptions", "GetCollectionsOptions")) {
+    url <- paste0(sub("/+$", "", base_url), "/", ep)
+    resp <- httr2::request(url) |>
+      httr2::req_method("POST") |>
+      httr2::req_headers(
+        "ssoid" = tok,
+        "Content-Type" = "application/json",
+        "Accept" = "application/json"
+      ) |>
+      httr2::req_body_json(body, auto_unbox = TRUE, null = "null") |>
+      httr2::req_timeout(60) |>
+      httr2::req_error(is_error = \(r) FALSE) |>
+      httr2::req_perform()
+    if (httr2::resp_status(resp) == 200L) {
+      return(jsonlite::fromJSON(httr2::resp_body_string(resp), simplifyVector = TRUE))
+    }
+  }
+  cli::cli_abort("Betfair GetCollectionOptions failed (HTTP {httr2::resp_status(resp)}).")
+}
+
+#' Extract Betfair event IDs from historical file paths
+#' @param file_paths Character vector of paths like `"/xds_nfs/hdfs_supreme/BASIC/2025/Dec/15/33912345/1.234567.bz2"`.
+#' @return Character vector of event IDs (same length as `file_paths`).
+#' @export
+bf_extract_event_ids <- function(file_paths) {
+  vapply(file_paths, function(fp) {
+    parts <- strsplit(sub("^/+", "", fp), "/", fixed = TRUE)[[1]]
+    if (length(parts) >= 2L) parts[length(parts) - 1L] else NA_character_
+  }, character(1), USE.NAMES = FALSE)
+}
+
 #' Query Betfair Historical Data file paths (`DownloadListOfFiles`)
 #'
 #' Automatically splits multi-month date ranges into monthly requests to avoid

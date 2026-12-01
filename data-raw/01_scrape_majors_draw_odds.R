@@ -51,10 +51,20 @@ for (sl in slugs) {
     Sys.sleep(0.15)
   }
 }
-mc_matches <- bind_rows(mc_list) |>
-  mutate(match_id = sprintf("mc_%s_%d_%04d", tournament, year, row_number()))
-write_parquet(mc_matches, file.path(cache_dir, "mastercaller_majors.parquet"))
-cli_alert_success("Saved {nrow(mc_matches)} Mastercaller TV Major matches ({min(mc_matches$match_date, na.rm=TRUE)} to {max(mc_matches$match_date, na.rm=TRUE)}).")
+if (length(mc_list) > 0L) {
+  mc_matches <- bind_rows(mc_list) |>
+    mutate(match_id = sprintf("mc_%s_%d_%04d", tournament, year, row_number()))
+  if (nrow(mc_matches) >= 1500L || !file.exists(file.path(cache_dir, "mastercaller_majors.parquet"))) {
+    write_parquet(mc_matches, file.path(cache_dir, "mastercaller_majors.parquet"))
+    cli_alert_success("Saved {nrow(mc_matches)} Mastercaller TV Major matches ({min(mc_matches$match_date, na.rm=TRUE)} to {max(mc_matches$match_date, na.rm=TRUE)}).")
+  } else {
+    cli_alert_warning("Mastercaller returned only {nrow(mc_matches)} matches; keeping existing cached mastercaller_majors.parquet.")
+  }
+} else if (file.exists(file.path(cache_dir, "mastercaller_majors.parquet"))) {
+  cli_alert_warning("Mastercaller returned 0 matches (rate-limited/unavailable on runner); keeping existing cached mastercaller_majors.parquet.")
+} else {
+  cli_abort("Mastercaller returned 0 matches and no cached mastercaller_majors.parquet exists.")
+}
 
 # 5. Live Betfair odds via oddsdata (eventTypeId = 3503 for Darts)
 cli_h1("5. Fetching live Betfair Darts markets via oddsdata")

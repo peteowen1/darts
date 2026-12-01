@@ -48,24 +48,27 @@ parse_wc_live_wikitext <- function(wikitext) {
   if (length(sec_matches) < 8L || sec_matches[1] == -1L) return(empty_res)
 
   starts <- as.integer(sec_matches)
-  ends <- c(starts[-1] - 1L, nchar(wikitext))
+  fin_pos <- regexpr("===\\s*Finals\\s*===", wikitext, perl = TRUE)
+  last_end <- if (fin_pos > 0L && fin_pos > starts[8L]) fin_pos - 1L else nchar(wikitext)
+  ends <- c(starts[-1] - 1L, last_end)
 
   fmt <- wc_format_2027()
   rows <- list()
 
   parse_block_round <- function(chunk, rd_tag, n_matches_in_block, global_rd, match_offset, req_sets) {
     for (m in seq_len(n_matches_in_block)) {
-      k1 <- sprintf("%02d", 2L * m - 1L)
-      k2 <- sprintf("%02d", 2L * m)
-      get_val <- function(prefix, kk) {
-        pat <- sprintf("%s-%s%s[ \\t]*=[ \\t]*([^\\r\\n]*)", rd_tag, prefix, kk)
+      idx1 <- 2L * m - 1L
+      idx2 <- 2L * m
+      get_val <- function(prefix, idx) {
+        # Match both zero-padded (RD1-team01 in 16TeamBracket) and unpadded (RD1-team1 in 8TeamBracket Finals)
+        pat <- sprintf("%s-%s0?%d(?![0-9])[ \\t]*=[ \\t]*([^\\r\\n]*)", rd_tag, prefix, idx)
         mm <- regmatches(chunk, regexec(pat, chunk, perl = TRUE))[[1]]
         if (length(mm) >= 2L) trimws(mm[2]) else ""
       }
-      raw_t1 <- get_val("team", k1)
-      raw_t2 <- get_val("team", k2)
-      raw_s1 <- get_val("score", k1)
-      raw_s2 <- get_val("score", k2)
+      raw_t1 <- get_val("team", idx1)
+      raw_t2 <- get_val("team", idx2)
+      raw_s1 <- get_val("score", idx1)
+      raw_s2 <- get_val("score", idx2)
       # Only treat strictly numeric score cells (e.g. "3" or "'''3'''") as completed scores
       clean_s1 <- gsub("'''|''|\\s+", "", raw_s1)
       clean_s2 <- gsub("'''|''|\\s+", "", raw_s2)
@@ -106,7 +109,6 @@ parse_wc_live_wikitext <- function(wikitext) {
   }
 
   # Finals section (QF = RD1, SF = RD2, F = RD3 in the === Finals === 8-team bracket)
-  fin_pos <- regexpr("===\\s*Finals\\s*===", wikitext, perl = TRUE)
   if (fin_pos > 0L) {
     fin_chunk <- substr(wikitext, fin_pos, min(nchar(wikitext), fin_pos + 12000L))
     parse_block_round(fin_chunk, "RD1", 4L, global_rd = 5L, match_offset = 0L, req_sets = fmt$first_to_sets[5])

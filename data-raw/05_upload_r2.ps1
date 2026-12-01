@@ -12,7 +12,13 @@ foreach ($f in $files) {
     wrangler r2 object put $key --file="$($f.FullName)" --content-type="application/octet-stream" --remote
 }
 $cacheDir = "C:\dev\darts\data-raw\cache"
-$cacheFiles = @("dc_matches_raw.parquet", "dc_pbp_legs.parquet", "dc_pbp_visits.parquet")
+$cacheFiles = @(
+    "mastercaller_majors.parquet",
+    "mastercaller_eurotour.parquet",
+    "dc_matches_raw.parquet",
+    "dc_pbp_legs.parquet",
+    "dc_pbp_visits.parquet"
+)
 Write-Host "Syncing baseline DartConnect cache to inthegame-data/darts/_cache/ for GitHub Actions..."
 foreach ($cf in $cacheFiles) {
     $full = Join-Path $cacheDir $cf
