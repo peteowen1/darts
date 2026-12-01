@@ -34,6 +34,13 @@ PDC World Darts Championship simulation for In The Game (ITG).
 4. `04_simulate_wc2027.R` — 50,000+ MC tournament simulations + exact R1 matchup probs + market comparison
 5. `05_export_itg.R` — R2-ready parquets (`darts/ratings.parquet`, `darts/wc2027_simulation.parquet`, etc.)
 
+## Editorial & Research Registry
+
+- Keep `docs/blog-ideas-registry.md` updated whenever modeling audits, PBP physics checks,
+  or tournament simulations surface compelling empirical findings for **In The Game (ITG)**
+  (include exact sample sizes, metrics, visual ideas, and reproducible script/parquet sources;
+  never publish raw Betfair Historical Data).
+
 ## Dev commands
 
 ```r
