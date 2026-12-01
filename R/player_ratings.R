@@ -65,8 +65,8 @@ compute_darts_bt <- function(matches,
   )
 
   days_ago <- pmax(0, as.numeric(as_of_date - df$match_date))
-  time_w <- 0.35 * 0.5^(days_ago / (0.30 * half_life_days)) +
-    0.65 * 0.5^(days_ago / (1.20 * half_life_days))
+  time_w <- 0.50 * 0.5^(days_ago / (0.20 * half_life_days)) +
+    0.50 * 0.5^(days_ago / (1.00 * half_life_days))
   is_s <- if ("is_sets" %in% names(df)) as.logical(df$is_sets) else rep(FALSE, n_m)
   tot_u <- as.numeric(df$p1_score + df$p2_score)
   eff_n <- ifelse(is_s, pmin(22, tot_u * 2.2), pmin(14, tot_u * 0.75))
@@ -343,9 +343,9 @@ estimate_player_ratings <- function(matches,
     dplyr::filter(!is.na(player_key), nzchar(player_key)) |>
     dplyr::mutate(
       days_ago = pmax(0, as.numeric(as_of_date - match_date)),
-      # v5 two-horizon decay: 35% fast form (~45d) + 65% structural baseline (~180d)
-      time_w = 0.35 * 0.5^(days_ago / (0.30 * half_life_days)) +
-        0.65 * 0.5^(days_ago / (1.20 * half_life_days)),
+      # v6 two-horizon decay: 50% fast form (~30d) + 50% structural baseline (~150d)
+      time_w = 0.50 * 0.5^(days_ago / (0.20 * half_life_days)) +
+        0.50 * 0.5^(days_ago / (1.00 * half_life_days)),
       approx_legs = dplyr::if_else(is_sets, (score_for + score_against) * 4.0, score_for + score_against),
       approx_legs = pmax(1, dplyr::coalesce(approx_legs, 6)),
       s_w = dplyr::coalesce(unname(stage_w[tier]), 0.70),
@@ -393,6 +393,7 @@ estimate_player_ratings <- function(matches,
       if (any(idx) && sum(eff_w[idx]) > 0) sum(eff_w[idx] * avg[idx]) / sum(eff_w[idx]) else NA_real_
     },
     raw_tier_prior = if (sum(time_w) > 0) sum(time_w * tier_prior) / sum(time_w) else 81.5,
+    n_valid_avg = sum(valid_avg),
     avg_sd = {
       a <- avg[valid_avg]
       if (length(a) >= 4L) stats::sd(a) else NA_real_
@@ -406,10 +407,32 @@ estimate_player_ratings <- function(matches,
       (1 - pmin(1, n_pro_matches / 15)) * pmin(raw_tier_prior, 83.5)
   )]
   avg_summary[, `:=`(
-    avg_skill = data.table::fifelse(
+    raw_avg_skill = data.table::fifelse(
       !is.na(raw_w_avg),
       (eff_legs_total * raw_w_avg + prior_legs * player_prior_3da) / (eff_legs_total + prior_legs),
       player_prior_3da
+    ),
+    vol_sd_3da = (n_valid_avg * data.table::fifelse(is.na(avg_sd), 5.7, avg_sd) + 30 * 5.7) / (n_valid_avg + 30)
+  )]
+
+  # v6 Pass 2: Opponent- & Tier-Adjusted 3DA (removes +1.55 pts per +10 opp 3DA
+  # double-truncation bias and +0.50 pts quiet-floor Players Championship offset!)
+  opp_mu_lut <- stats::setNames(avg_summary$raw_avg_skill, avg_summary$player_key)
+  dt[, opp_mu := data.table::fcoalesce(unname(opp_mu_lut[opp_key]), 84.0)]
+  dt[, adj_avg_m := avg - 0.155 * (opp_mu - 90.0) - data.table::fifelse(tier == "players_championship", 0.50, 0.0)]
+  adj_sum <- dt[, .(
+    adj_w_avg = {
+      w <- eff_w[valid_avg]; a <- adj_avg_m[valid_avg]
+      if (sum(w) > 0) sum(w * a) / sum(w) else NA_real_
+    }
+  ), by = player_key]
+  avg_summary <- merge(avg_summary, adj_sum, by = "player_key", all.x = TRUE, sort = FALSE)
+
+  avg_summary[, `:=`(
+    avg_skill = data.table::fifelse(
+      !is.na(adj_w_avg),
+      (eff_legs_total * adj_w_avg + prior_legs * player_prior_3da) / (eff_legs_total + prior_legs),
+      raw_avg_skill
     ),
     stage_delta = data.table::fifelse(
       !is.na(stage_w_avg) & !is.na(floor_w_avg) & eff_legs_stage >= 20,
@@ -432,8 +455,8 @@ estimate_player_ratings <- function(matches,
     }
     pbp_dt <- pbp_dt[!is.na(match_date) & match_date <= as_of_date]
     pbp_dt[, days_ago := pmax(0, as.numeric(as_of_date - match_date))]
-    pbp_dt[, time_w := 0.35 * 0.5^(days_ago / (0.30 * half_life_days)) +
-             0.65 * 0.5^(days_ago / (1.20 * half_life_days))]
+    pbp_dt[, time_w := 0.50 * 0.5^(days_ago / (0.20 * half_life_days)) +
+             0.50 * 0.5^(days_ago / (1.00 * half_life_days))]
 
     pbp_sum <- pbp_dt[, .(
       pbp_matches = .N,
@@ -708,8 +731,9 @@ predict_leg_probs <- function(p1_avg,
   d_maj <- if (!is.null(p1_major_exp) && !is.null(p2_major_exp)) (p1_major_exp - p2_major_exp) else 0
 
   b_maj <- model$b_major_exp %||% 0
-  eta_skill <- model$b_avg * d_avg + model$b_bt * d_bt +
-    model$b_cva * d_cva + model$b_stage * d_stg + b_maj * d_maj + form_shock
+  eta_sc <- model$eta_scale %||% 1.0
+  eta_skill <- eta_sc * (model$b_avg * d_avg + model$b_bt * d_bt +
+    model$b_cva * d_cva + model$b_stage * d_stg + b_maj * d_maj) + form_shock
 
   p_hold_1 <- stats::plogis(model$b0 + eta_skill)
   p_hold_2 <- stats::plogis(model$b0 - eta_skill)
