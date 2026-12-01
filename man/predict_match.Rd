@@ -13,8 +13,8 @@ predict_match(
   first_to_legs = 3L,
   tiebreak_deciding_set = TRUE,
   model = fit_leg_model(),
-  default_avg = 84.5,
-  default_bt = -0.25,
+  default_avg = 83,
+  default_bt = -0.35,
   default_sd = 4.5
 )
 }
