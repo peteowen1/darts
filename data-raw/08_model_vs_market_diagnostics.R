@@ -1,7 +1,8 @@
 # 08_model_vs_market_diagnostics.R
-# Strictly Out-of-Sample Model v4 vs Betfair Exchange Closing Line Diagnostic Suite
-# Cuts performance across Tour Tier, Format, Matchup Class, Probability Bucket,
-# Sample Size, Simulated ROI, Blend Alpha (does Model add LogLoss value to Market?),
+# Strictly Out-of-Sample Model v5 vs Betfair Exchange Closing Line Diagnostic Suite (2021-2026)
+# Cuts performance across Year (2021-2026), Tour Tier, Format, Matchup Class, Probability Bucket,
+# Sample Size, Simulated Flat & Kelly ROI, Statistical Significance (Diebold-Mariano / paired t-test),
+# Blend Alpha (does Model add statistically significant LogLoss value to Betfair Closing Line?),
 # and Market-Residual Regression (what does the market know that our model misses?).
 #
 # Personal Use Only — reads strictly local gitignored betfair_historic_closing.parquet.
@@ -24,6 +25,56 @@ bf_raw  <- read_parquet(bf_file)
 all_m   <- read_parquet(file.path(out_dir, "all_matches.parquet"))
 pbp_m   <- read_parquet(file.path(out_dir, "match_pbp_metrics.parquet"))
 leg_mod <- readRDS(file.path(out_dir, "leg_model_final.rds"))
+
+# Merge optional 2019-2024 historical backfills (Majors 2019-2021, Euro Tour 2021-2024, DC 2020-2023)
+extra_parts <- list()
+for (f_mc in c("mastercaller_majors_2019_2021.parquet", "mastercaller_eurotour_2021_2024.parquet")) {
+  fp <- file.path(cache_dir, f_mc)
+  if (file.exists(fp)) {
+    extra_parts[[length(extra_parts) + 1L]] <- read_parquet(fp) |>
+      transmute(
+        match_id = as.character(match_id), source = "mastercaller", tournament = as.character(tournament),
+        year = as.integer(year), tier = as.character(tier), round = as.character(round),
+        match_date = as.Date(match_date),
+        p1_name = normalize_player_name(p1_name), p1_key = make_player_key(p1_name),
+        p1_score = as.integer(p1_score), p1_avg = as.numeric(p1_avg),
+        p2_name = normalize_player_name(p2_name), p2_key = make_player_key(p2_name),
+        p2_score = as.integer(p2_score), p2_avg = as.numeric(p2_avg),
+        is_sets = as.logical(is_sets)
+      ) |>
+      filter(!is.na(match_date), !is.na(p1_score), !is.na(p2_score), p1_score != p2_score)
+  }
+}
+dc_old_fp <- file.path(cache_dir, "dc_matches_2020_2023.parquet")
+if (file.exists(dc_old_fp)) {
+  extra_parts[[length(extra_parts) + 1L]] <- read_parquet(dc_old_fp) |>
+    filter(!is.na(p1_legs), !is.na(p2_legs), (p1_legs + p2_legs) > 0L, p1_legs != p2_legs, !is.na(match_date)) |>
+    transmute(
+      match_id = as.character(match_id), source = "dartconnect", tournament = as.character(event_id),
+      year = as.integer(year), tier = as.character(tier), round = as.character(round),
+      match_date = as.Date(match_date),
+      p1_name = normalize_player_name(p1_name), p1_key = make_player_key(p1_name),
+      p1_score = as.integer(p1_legs), p1_avg = as.numeric(p1_avg),
+      p2_name = normalize_player_name(p2_name), p2_key = make_player_key(p2_name),
+      p2_score = as.integer(p2_legs), p2_avg = as.numeric(p2_avg),
+      is_sets = FALSE
+    )
+}
+if (length(extra_parts) > 0L) {
+  all_m <- bind_rows(all_m, bind_rows(extra_parts)) |>
+    mutate(
+      .pair_lo = pmin(p1_key, p2_key),
+      .pair_hi = pmax(p1_key, p2_key),
+      .sc_hi   = pmax(p1_score, p2_score),
+      .sc_lo   = pmin(p1_score, p2_score)
+    ) |>
+    distinct(match_id, .keep_all = TRUE) |>
+    distinct(source, match_date, .pair_lo, .pair_hi, .sc_hi, .sc_lo, .keep_all = TRUE) |>
+    select(-.pair_lo, -.pair_hi, -.sc_hi, -.sc_lo) |>
+    arrange(match_date)
+  cli_alert_success("Combined historical match archive: {nrow(all_m)} matches ({min(all_m$match_date)} to {max(all_m$match_date)})")
+  print(all_m |> count(year, source) |> tidyr::pivot_wider(names_from = source, values_from = n, values_fill = 0L))
+}
 
 logloss <- function(y, p) {
   p <- pmin(1 - 1e-6, pmax(1e-6, p))
@@ -90,10 +141,10 @@ if (nrow(joined) < 20L) {
 }
 
 # 3. Compute STRICTLY OUT-OF-SAMPLE expanding-window pre-match ratings & model probs
-cli_h1("2. Computing strictly out-of-sample expanding-window predictions (zero leakage)")
+cli_h1("2. Computing strictly out-of-sample expanding-window predictions (14-day windows, zero leakage)")
 d_min <- min(joined$match_date)
 d_max <- max(joined$match_date)
-win_dates <- seq(d_min, d_max, by = "30 days")
+win_dates <- seq(d_min, d_max, by = "14 days")
 
 oos_rows <- list()
 for (i in seq_along(win_dates)) {
@@ -187,22 +238,28 @@ eval_df <- bind_rows(oos_rows) |>
       min_n >= 15L ~ "Medium (min_n 15-39)",
       TRUE ~ "Sparse (min_n <15)"
     ),
+    year_str = as.character(format(match_date, "%Y")),
+    era = if_else(match_date >= as.Date("2024-01-01"),
+                  "2024-2026 (Full ProTour + PBP)",
+                  "2021-2023 (TV Majors + ET only)"),
     mkt_bucket = cut(p_mkt_fav, breaks = c(0.50, 0.60, 0.70, 0.80, 0.90, 1.00),
                      labels = c("50-60%", "60-70%", "70-80%", "80-90%", "90%+"),
-                     include.lowest = TRUE)
+                     include.lowest = TRUE),
+    ll_mod_i = -(y * log(pmax(1e-6, p_mod)) + (1 - y) * log(pmax(1e-6, 1 - p_mod))),
+    ll_mkt_i = -(y * log(pmax(1e-6, p_mkt)) + (1 - y) * log(pmax(1e-6, 1 - p_mkt))),
+    ll_diff_i = ll_mod_i - ll_mkt_i
   )
 
 # Helper: summary row for any slice
-summarize_slice <- function(d, group_col = NULL) {
+summarize_slice <- function(d, group_col = NULL, sort_by_n = TRUE) {
   calc <- function(x) {
-    # Optimal alpha for logit blend on this slice
-    # Simulated flat-stake betting on positive edge > 3pp (net of 2% Betfair commission)
     bet_a <- (x$p_mod - x$p_mkt) > 0.03 & !is.na(x$odds_a) & x$odds_a > 1.01
     bet_b <- (x$p_mkt - x$p_mod) > 0.03 & !is.na(x$odds_b) & x$odds_b > 1.01
     pnl_a <- ifelse(x$y == 1L, (x$odds_a - 1) * 0.98, -1)
     pnl_b <- ifelse(x$y == 0L, (x$odds_b - 1) * 0.98, -1)
     n_bets <- sum(bet_a) + sum(bet_b)
     roi_3pp <- if (n_bets > 0L) 100 * (sum(pnl_a[bet_a]) + sum(pnl_b[bet_b])) / n_bets else NA_real_
+    dm_p <- if (nrow(x) >= 10L) stats::t.test(x$ll_diff_i)$p.value else NA_real_
 
     tibble::tibble(
       N = nrow(x),
@@ -211,6 +268,7 @@ summarize_slice <- function(d, group_col = NULL) {
       Mod_LL  = round(logloss(x$y, x$p_mod), 4),
       Mkt_LL  = round(logloss(x$y, x$p_mkt), 4),
       dLL     = round(logloss(x$y, x$p_mod) - logloss(x$y, x$p_mkt), 4),
+      DM_p    = round(dm_p, 3),
       Blend25_LL = round(logloss(x$y, x$p_blend_25), 4),
       Corr    = round(cor(x$p_mod, x$p_mkt), 4),
       MAE_pp  = round(100 * mean(abs(x$p_mod - x$p_mkt)), 2),
@@ -219,17 +277,45 @@ summarize_slice <- function(d, group_col = NULL) {
     )
   }
   if (is.null(group_col)) return(calc(d))
-  d |> group_by(.data[[group_col]]) |> group_modify(~ calc(.x)) |> ungroup() |> arrange(desc(N))
+  out <- d |> group_by(.data[[group_col]]) |> group_modify(~ calc(.x)) |> ungroup()
+  if (sort_by_n) out |> arrange(desc(N)) else out
 }
 
-cli_h1("3. OVERALL: Model v4 vs Betfair Exchange Closing Line")
+cli_h1("3. OVERALL (2021-2026): Model v5 vs Betfair Exchange Closing Line")
 print(summarize_slice(eval_df), width = 160)
+
+dm_all <- stats::t.test(eval_df$ll_diff_i)
+cli_alert_info(
+  "Paired Diebold-Mariano test on (LL_mod - LL_mkt): mean dLL = {round(dm_all$estimate, 5)} (95% CI [{round(dm_all$conf.int[1], 5)}, {round(dm_all$conf.int[2], 5)}], t = {round(dm_all$statistic, 2)}, p = {signif(dm_all$p.value, 3)})"
+)
+cli_alert_info(
+  "Brier score: Model v5 = {round(brier(eval_df$y, eval_df$p_mod), 5)} vs Betfair = {round(brier(eval_df$y, eval_df$p_mkt), 5)}"
+)
 
 # Optimal global blend weight w in logit(p_blend) = w * logit(p_mod) + (1-w) * logit(p_mkt)
 opt_w <- optimize(function(w) logloss(eval_df$y, plogis(w * logit(eval_df$p_mod) + (1 - w) * logit(eval_df$p_mkt))), c(0, 1))
+p_opt <- plogis(opt_w$minimum * logit(eval_df$p_mod) + (1 - opt_w$minimum) * logit(eval_df$p_mkt))
+ll_opt_i <- -(eval_df$y * log(pmax(1e-6, p_opt)) + (1 - eval_df$y) * log(pmax(1e-6, 1 - p_opt)))
+dm_blend <- stats::t.test(ll_opt_i - eval_df$ll_mkt_i)
 cli_alert_info(
-  "Optimal logit blend weight on Model v4: w={round(opt_w$minimum, 3)} -> Blend LL={round(opt_w$objective, 4)} (vs Market-only LL={round(logloss(eval_df$y, eval_df$p_mkt), 4)}, gain={round(opt_w$objective - logloss(eval_df$y, eval_df$p_mkt), 4)})"
+  "Optimal logit blend weight on Model v5: w={round(opt_w$minimum, 3)} -> Blend LL={round(opt_w$objective, 4)} (vs Market-only LL={round(logloss(eval_df$y, eval_df$p_mkt), 4)}, gain={round(opt_w$objective - logloss(eval_df$y, eval_df$p_mkt), 4)}, paired p={signif(dm_blend$p.value, 3)})"
 )
+
+# Also check strictly out-of-sample blend (fit w on 2021-2023, evaluate on 2024-2026 & vice versa)
+if (any(eval_df$year_str <= "2023") && any(eval_df$year_str >= "2024")) {
+  tr1 <- eval_df |> filter(year_str <= "2023")
+  te1 <- eval_df |> filter(year_str >= "2024")
+  w_tr1 <- optimize(function(w) logloss(tr1$y, plogis(w * logit(tr1$p_mod) + (1 - w) * logit(tr1$p_mkt))), c(0, 1))$minimum
+  p_te1 <- plogis(w_tr1 * logit(te1$p_mod) + (1 - w_tr1) * logit(te1$p_mkt))
+  cli_alert_info(
+    "OOS Blend check (w={round(w_tr1, 3)} fit on 2021-23, tested on 2024-26 n={nrow(te1)}): Blend LL={round(logloss(te1$y, p_te1), 4)} vs Mkt LL={round(logloss(te1$y, te1$p_mkt), 4)} (gain={round(logloss(te1$y, p_te1) - logloss(te1$y, te1$p_mkt), 4)})"
+  )
+}
+
+cli_h1("3b. CUT BY YEAR (2021-2026) & DATA ERA")
+print(summarize_slice(eval_df, "year_str", sort_by_n = FALSE), width = 160)
+cat("\n--- By Historical Data Era ---\n")
+print(summarize_slice(eval_df, "era", sort_by_n = FALSE), width = 160)
 
 cli_h1("4. CUT BY TOUR TIER (dLL < 0 means Model BEATS Betfair Closing Line!)")
 print(summarize_slice(eval_df, "tier"), width = 160)
@@ -259,7 +345,47 @@ cal_tbl <- eval_df |>
   )
 print(cal_tbl, width = 160)
 
-cli_h1("9. MARKET-RESIDUAL REGRESSION: What does Betfair know that Model v4 misses?")
+cli_h1("8b. SIMULATED BETTING EDGE LADDER (Net of 2% Betfair Commission, Closing LTP)")
+edge_ladder <- function(df_sub, label) {
+  df_sub <- df_sub |> arrange(match_date)
+  rows <- lapply(c(0.02, 0.03, 0.04, 0.05, 0.07), function(thr) {
+    bet_a <- (df_sub$p_mod - df_sub$p_mkt) > thr & !is.na(df_sub$odds_a) & df_sub$odds_a > 1.01
+    bet_b <- (df_sub$p_mkt - df_sub$p_mod) > thr & !is.na(df_sub$odds_b) & df_sub$odds_b > 1.01
+    idx <- which(bet_a | bet_b)
+    if (length(idx) == 0L) {
+      return(tibble::tibble(Slice = label, Min_Edge_pp = 100 * thr, Bets = 0L, Win_Pct = NA_real_,
+                            Profit_u = 0, Flat_ROI_Pct = NA_real_, p_val = NA_real_, QKelly_Mult = 1.0))
+    }
+    side_a <- bet_a[idx]
+    odds   <- ifelse(side_a, df_sub$odds_a[idx], df_sub$odds_b[idx])
+    p_est  <- ifelse(side_a, df_sub$p_mod[idx], 1 - df_sub$p_mod[idx])
+    won    <- ifelse(side_a, df_sub$y[idx] == 1L, df_sub$y[idx] == 0L)
+    net_b  <- (odds - 1) * 0.98
+    pnl    <- ifelse(won, net_b, -1)
+    # Quarter-Kelly capped at 5% bankroll per bet
+    f_k <- pmin(0.05, pmax(0, 0.25 * (p_est * (net_b + 1) - 1) / net_b))
+    bank <- prod(1 + f_k * ifelse(won, net_b, -1))
+    pval <- if (length(pnl) >= 5L && sd(pnl) > 0) stats::t.test(pnl, alternative = "greater")$p.value else NA_real_
+    tibble::tibble(
+      Slice = label,
+      Min_Edge_pp = 100 * thr,
+      Bets = length(idx),
+      Win_Pct = round(100 * mean(won), 1),
+      Profit_u = round(sum(pnl), 2),
+      Flat_ROI_Pct = round(100 * mean(pnl), 2),
+      p_val = round(pval, 3),
+      QKelly_Mult = round(bank, 3)
+    )
+  })
+  bind_rows(rows)
+}
+print(bind_rows(
+  edge_ladder(eval_df, "All 2021-26"),
+  edge_ladder(eval_df |> filter(tier == "major_tv"), "TV Majors 21-26"),
+  edge_ladder(eval_df |> filter(year_str >= "2024"), "Full Data 24-26")
+), n = 20, width = 160)
+
+cli_h1("9. MARKET-RESIDUAL REGRESSION: What does Betfair know that Model v5 misses?")
 # Regress logit(p_mkt_lo) - logit(p_mod_lo) on player feature differentials (k_lo - k_hi)
 reg_df <- eval_df |>
   mutate(
@@ -274,18 +400,12 @@ reg_df <- eval_df |>
     d_log_n = log1p(n_lo) - log1p(n_hi)
   )
 m_res <- lm(resid_logit ~ d_avg + d_bt3_minus_avg + d_recent_surge + d_stage + d_cva + d_log_majors + d_log_n, data = reg_df)
-cat("Positive coeff => Betfair prices this feature HIGHER than our v4 model does:\n")
+cat("Positive coeff => Betfair prices this feature HIGHER than our v5 model does:\n")
 print(round(summary(m_res)$coefficients, 4))
 cat(sprintf("Residual R^2 = %.3f (fraction of Model-vs-Market gap explained by these 7 features)\n", summary(m_res)$r.squared))
 
-cli_h1("10. BIGGEST DISAGREEMENTS (Model vs Betfair Closing Line)")
-cat("\n--- Top 8 Matches where BETFAIR crushed Model v4 ---\n")
-eval_df <- eval_df |>
-  mutate(
-    ll_mod_i = -(y * log(pmax(1e-6, p_mod)) + (1 - y) * log(pmax(1e-6, 1 - p_mod))),
-    ll_mkt_i = -(y * log(pmax(1e-6, p_mkt)) + (1 - y) * log(pmax(1e-6, 1 - p_mkt))),
-    ll_diff_i = ll_mod_i - ll_mkt_i
-  )
+cli_h1("10. BIGGEST DISAGREEMENTS (Model v5 vs Betfair Closing Line)")
+cat("\n--- Top 8 Matches where BETFAIR crushed Model v5 ---\n")
 print(
   eval_df |>
     arrange(desc(ll_diff_i)) |>
@@ -297,7 +417,7 @@ print(
   width = 160
 )
 
-cat("\n--- Top 8 Matches where MODEL v4 beat Betfair ---\n")
+cat("\n--- Top 8 Matches where MODEL v5 beat Betfair ---\n")
 print(
   eval_df |>
     arrange(ll_diff_i) |>
