@@ -370,10 +370,13 @@ bf_parse_market_bz2 <- function(path, event_type_id = "3503") {
     event_type_id = NA_character_,
     market_type = NA_character_,
     market_name = NA_character_,
+    betting_type = NA_character_,
     market_time = NA_character_,
     open_date = NA_character_,
     country_code = NA_character_
   )
+  runners_id     <- character()
+  runners_hc     <- numeric()
   runners_name   <- character()
   runners_status <- character()
   open_ltp       <- numeric()
@@ -381,6 +384,15 @@ bf_parse_market_bz2 <- function(path, event_type_id = "3503") {
   n_updates      <- integer()
   in_play        <- FALSE
   market_closed  <- FALSE
+  is_ah          <- FALSE
+
+  make_rkey <- function(id, hc) {
+    if (is_ah && !is.null(hc)) {
+      paste0(as.character(id), "@", format(as.numeric(hc), trim = TRUE, scientific = FALSE))
+    } else {
+      as.character(id)
+    }
+  }
 
   for (ln in lines) {
     if (!nzchar(ln)) next
@@ -397,6 +409,10 @@ bf_parse_market_bz2 <- function(path, event_type_id = "3503") {
         if (!is.null(md$eventName))   meta$event_name    <- as.character(md$eventName)
         if (!is.null(md$marketType))  meta$market_type   <- as.character(md$marketType)
         if (!is.null(md$name))        meta$market_name   <- as.character(md$name)
+        if (!is.null(md$bettingType)) {
+          meta$betting_type <- as.character(md$bettingType)
+          if (grepl("ASIAN_HANDICAP", meta$betting_type, fixed = TRUE)) is_ah <- TRUE
+        }
         if (!is.null(md$marketTime))  meta$market_time   <- as.character(md$marketTime)
         if (!is.null(md$openDate))    meta$open_date     <- as.character(md$openDate)
         if (!is.null(md$countryCode)) meta$country_code  <- as.character(md$countryCode)
@@ -406,9 +422,11 @@ bf_parse_market_bz2 <- function(path, event_type_id = "3503") {
 
         if (!is.null(md$runners)) {
           for (rn in md$runners) {
-            rid <- as.character(rn$id)
-            if (!is.null(rn$name)) runners_name[rid] <- as.character(rn$name)
-            if (!is.null(rn$status)) runners_status[rid] <- as.character(rn$status)
+            rkey <- make_rkey(rn$id, rn$hc)
+            runners_id[rkey] <- as.character(rn$id)
+            runners_hc[rkey] <- if (!is.null(rn$hc)) suppressWarnings(as.numeric(rn$hc)) else NA_real_
+            if (!is.null(rn$name)) runners_name[rkey] <- as.character(rn$name)
+            if (!is.null(rn$status)) runners_status[rkey] <- as.character(rn$status)
           }
         }
       }
@@ -416,37 +434,57 @@ bf_parse_market_bz2 <- function(path, event_type_id = "3503") {
       # Only record pre-off prices (before inPlay turns TRUE and before CLOSED)
       if (!in_play && !market_closed && !is.null(mc$rc)) {
         for (rc in mc$rc) {
-          rid <- as.character(rc$id)
+          rkey <- make_rkey(rc$id, rc$hc)
           ltp <- suppressWarnings(as.numeric(rc$ltp))
           if (!is.na(ltp) && ltp > 1.0) {
-            if (is.na(open_ltp[rid])) open_ltp[rid] <- ltp
-            pre_off_ltp[rid] <- ltp
-            n_updates[rid] <- (if (is.na(n_updates[rid])) 0L else n_updates[rid]) + 1L
+            if (is.na(open_ltp[rkey])) open_ltp[rkey] <- ltp
+            pre_off_ltp[rkey] <- ltp
+            n_updates[rkey] <- (if (is.na(n_updates[rkey])) 0L else n_updates[rkey]) + 1L
           }
         }
       }
     }
   }
 
-  rids <- names(runners_name)
-  if (length(rids) == 0L) return(NULL)
+  rkeys <- names(runners_name)
+  if (length(rkeys) == 0L) return(NULL)
   if (!is.null(event_type_id) && !identical(meta$event_type_id, event_type_id)) return(NULL)
 
-  ltp_close <- unname(pre_off_ltp[rids])
-  ltp_open  <- unname(open_ltp[rids])
-  n_upd     <- unname(n_updates[rids])
+  rids      <- unname(runners_id[rkeys])
+  hc_vec    <- unname(runners_hc[rkeys])
+  ltp_close <- unname(pre_off_ltp[rkeys])
+  ltp_open  <- unname(open_ltp[rkeys])
+  n_upd     <- unname(n_updates[rkeys])
   n_upd[is.na(n_upd)] <- 0L
-  st        <- unname(runners_status[rids])
-  nm        <- unname(runners_name[rids])
+  st        <- unname(runners_status[rkeys])
+  nm        <- unname(runners_name[rkeys])
 
   raw_p <- ifelse(!is.na(ltp_close) & ltp_close > 1.0, 1 / ltp_close, NA_real_)
   active_mask <- !(st %in% c("REMOVED", "REMOVED_VACANT"))
-  overround <- if (all(!is.na(raw_p[active_mask])) && sum(active_mask) >= 2L) {
-    sum(raw_p[active_mask])
+  if (is_ah && any(!is.na(hc_vec))) {
+    overround <- rep(NA_real_, length(rkeys))
+    fair_p    <- rep(NA_real_, length(rkeys))
+    id_first  <- unique(rids)[1]
+    signed_line <- ifelse(rids == id_first, hc_vec, -hc_vec)
+    for (lg in unique(signed_line[!is.na(signed_line)])) {
+      idx <- which(!is.na(signed_line) & signed_line == lg & active_mask)
+      if (length(idx) == 2L && length(unique(rids[idx])) == 2L && all(!is.na(raw_p[idx]))) {
+        ov <- sum(raw_p[idx])
+        if (ov > 0) {
+          overround[idx] <- ov
+          fair_p[idx] <- raw_p[idx] / ov
+        }
+      }
+    }
   } else {
-    NA_real_
+    ov <- if (all(!is.na(raw_p[active_mask])) && sum(active_mask) >= 2L) {
+      sum(raw_p[active_mask])
+    } else {
+      NA_real_
+    }
+    overround <- rep(ov, length(rkeys))
+    fair_p <- if (!is.na(ov) && ov > 0) raw_p / ov else rep(NA_real_, length(rkeys))
   }
-  fair_p <- if (!is.na(overround) && overround > 0) raw_p / overround else NA_real_
 
   match_date <- suppressWarnings(as.Date(substr(
     if (!is.na(meta$market_time)) meta$market_time else meta$open_date, 1, 10
@@ -461,6 +499,7 @@ bf_parse_market_bz2 <- function(path, event_type_id = "3503") {
     market_time = meta$market_time,
     match_date = match_date,
     selection_id = rids,
+    handicap = hc_vec,
     runner_name = nm,
     player_key = make_player_key(normalize_player_name(nm)),
     settlement_status = st,
