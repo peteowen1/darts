@@ -40,3 +40,34 @@ test_that("simulate_wc_bracket preserves exact round probability sums and locked
   expect_equal(s$p_L64[s$player_key == "player 001"], 0)
   expect_equal(s$p_L64[s$player_key == "player 002"], 1)
 })
+
+test_that("estimate_player_ratings uses skill-conditioned EB priors for sparse PBP", {
+  m <- tibble::tibble(
+    match_id = sprintf("m%02d", 1:20),
+    match_date = as.Date("2026-10-01") + 1:20,
+    tier = "major_tv",
+    is_sets = FALSE,
+    p1_key = rep("star", 20), p1_name = rep("Star Pro", 20),
+    p2_key = rep("club", 20), p2_name = rep("Club Player", 20),
+    p1_score = rep(6L, 20), p2_score = rep(1L, 20),
+    p1_avg = rep(103.0, 20), p2_avg = rep(80.0, 20)
+  )
+  # Only 1 tiny PBP match each (very small weight -> dominated by prior!)
+  pbp <- tibble::tibble(
+    match_id = c("m01", "m01"),
+    player_key = c("star", "club"),
+    n_scoring_visits = c(5L, 5L), sum_scoring = c(500, 400),
+    n_first9 = c(3L, 3L), sum_first9 = c(300, 240),
+    n_180 = c(1L, 0L), n_140_plus = c(2L, 0L), n_100_plus = c(4L, 1L),
+    co_attempts = c(2L, 2L), co_hits = c(1L, 0L), exp_co_hits = c(0.8, 0.8),
+    legs_started = c(2L, 2L), holds = c(2L, 1L),
+    legs_received = c(2L, 2L), breaks = c(1L, 0L),
+    scoring_sd = c(30, 30), avg_co_darts = c(2, 3)
+  )
+  r <- estimate_player_ratings(m, match_pbp = pbp, as_of_date = as.Date("2026-11-01"))
+  s <- r[r$player_key == "star", ]
+  c_row <- r[r$player_key == "club", ]
+  expect_gt(s$scoring_skill, c_row$scoring_skill + 10)
+  expect_gt(s$rate_180, c_row$rate_180 + 0.03)
+  expect_gt(s$hold_rate_eb, c_row$hold_rate_eb + 0.08)
+})

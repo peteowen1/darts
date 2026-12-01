@@ -11,4 +11,15 @@ foreach ($f in $files) {
     Write-Host "  -> $key ($([math]::Round($f.Length / 1KB, 1)) KB)"
     wrangler r2 object put $key --file="$($f.FullName)" --content-type="application/octet-stream" --remote
 }
-Write-Host "All darts parquets uploaded to Cloudflare R2!"
+$cacheDir = "C:\dev\darts\data-raw\cache"
+$cacheFiles = @("dc_matches_raw.parquet", "dc_pbp_legs.parquet", "dc_pbp_visits.parquet")
+Write-Host "Syncing baseline DartConnect cache to inthegame-data/darts/_cache/ for GitHub Actions..."
+foreach ($cf in $cacheFiles) {
+    $full = Join-Path $cacheDir $cf
+    if (Test-Path $full) {
+        $key = "inthegame-data/darts/_cache/$cf"
+        Write-Host "  -> $key ($([math]::Round((Get-Item $full).Length / 1KB, 1)) KB)"
+        wrangler r2 object put $key --file="$full" --content-type="application/octet-stream" --remote
+    }
+}
+Write-Host "All darts parquets & baseline CI cache uploaded to Cloudflare R2!"

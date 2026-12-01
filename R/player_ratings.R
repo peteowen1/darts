@@ -425,21 +425,56 @@ estimate_player_ratings <- function(matches,
       avg_co_darts = mean(avg_co_darts, na.rm = TRUE)
     ), by = player_key]
 
-    tour_scoring_mean <- sum(pbp_sum$sum_w_scoring, na.rm = TRUE) / pmax(1, sum(pbp_sum$w_scoring_v, na.rm = TRUE))
-    tour_co_mean <- sum(pbp_sum$w_co_hits, na.rm = TRUE) / pmax(1, sum(pbp_sum$w_co_att, na.rm = TRUE))
+    # Skill-conditioned Empirical Bayes priors anchored to each player's avg_skill
+    # (prevents high-3DA pros with sparse PBP from shrinking to a flat ~89 / 4% / 60% tour average)
+    skill_lut <- data.table::as.data.table(ratings[, c("player_key", "avg_skill")])
+    pbp_sum <- merge(pbp_sum, skill_lut, by = "player_key", all.x = TRUE, sort = FALSE)
+    pbp_sum[, avg_skill := data.table::fifelse(is.na(avg_skill), 88.0, avg_skill)]
+
+    fit_skill_prior <- function(y_num, w_den, min_w, fallback_fn, lo, hi) {
+      ok <- !is.na(pbp_sum$avg_skill) & w_den >= min_w & !is.na(y_num)
+      if (sum(ok) >= 25L) {
+        y_rate <- y_num[ok] / w_den[ok]
+        fit_df <- data.frame(y = y_rate, avg_skill = pbp_sum$avg_skill[ok], w = w_den[ok])
+        m <- tryCatch(stats::lm(y ~ avg_skill, data = fit_df, weights = w), error = function(e) NULL)
+        if (!is.null(m) && is.finite(stats::coef(m)[["avg_skill"]])) {
+          preds <- as.numeric(stats::predict(m, newdata = data.frame(avg_skill = pbp_sum$avg_skill)))
+          return(pmin(hi, pmax(lo, preds)))
+        }
+      }
+      pmin(hi, pmax(lo, fallback_fn(pbp_sum$avg_skill)))
+    }
+
     p_sc <- DARTS_DEFAULTS$prior_visits_scoring
     p_co <- DARTS_DEFAULTS$prior_attempts_checkout
 
+    pr_scoring <- fit_skill_prior(pbp_sum$sum_w_scoring, pbp_sum$w_scoring_v, 120,
+                                  function(a) a + 4.5, 68, 118)
+    pr_first9  <- fit_skill_prior(pbp_sum$sum_w_first9, pbp_sum$w_first9_v, 60,
+                                  function(a) a + 5.5, 68, 122)
+    pr_co      <- fit_skill_prior(pbp_sum$w_co_hits, pbp_sum$w_co_att, 40,
+                                  function(a) 0.35 + 0.006 * (a - 88), 0.15, 0.55)
+    pr_180     <- fit_skill_prior(pbp_sum$w_180, pbp_sum$w_scoring_v, 120,
+                                  function(a) 0.045 + 0.0035 * (a - 88), 0.005, 0.14)
+    pr_140p    <- fit_skill_prior(pbp_sum$w_140p, pbp_sum$w_scoring_v, 120,
+                                  function(a) 0.21 + 0.010 * (a - 88), 0.04, 0.45)
+    pr_100p    <- fit_skill_prior(pbp_sum$w_100p, pbp_sum$w_scoring_v, 120,
+                                  function(a) 0.50 + 0.015 * (a - 88), 0.18, 0.78)
+    pr_hold    <- fit_skill_prior(pbp_sum$w_holds, pbp_sum$w_legs_started, 25,
+                                  function(a) 0.60 + 0.008 * (a - 88), 0.40, 0.78)
+    pr_break   <- fit_skill_prior(pbp_sum$w_breaks, pbp_sum$w_legs_rec, 25,
+                                  function(a) 0.40 + 0.008 * (a - 88), 0.20, 0.60)
+
     pbp_sum[, `:=`(
-      scoring_skill = (sum_w_scoring + p_sc * tour_scoring_mean) / (w_scoring_v + p_sc),
-      first9_skill = (sum_w_first9 + p_sc * tour_scoring_mean) / (w_first9_v + p_sc),
+      scoring_skill = (sum_w_scoring + p_sc * pr_scoring) / (w_scoring_v + p_sc),
+      first9_skill = (sum_w_first9 + p_sc * pr_first9) / (w_first9_v + p_sc),
       finishing_cva = (w_co_hits - w_exp_co) / (w_co_att + p_co),
-      co_pct_skill = (w_co_hits + p_co * tour_co_mean) / (w_co_att + p_co),
-      rate_180 = (w_180 + 25 * 0.04) / (w_scoring_v + 25),
-      rate_140_plus = (w_140p + 25 * 0.19) / (w_scoring_v + 25),
-      rate_100_plus = (w_100p + 25 * 0.48) / (w_scoring_v + 25),
-      hold_rate_eb = (w_holds + 30 * 0.60) / (w_legs_started + 30),
-      break_rate_eb = (w_breaks + 30 * 0.40) / (w_legs_rec + 30)
+      co_pct_skill = (w_co_hits + p_co * pr_co) / (w_co_att + p_co),
+      rate_180 = (w_180 + 25 * pr_180) / (w_scoring_v + 25),
+      rate_140_plus = (w_140p + 25 * pr_140p) / (w_scoring_v + 25),
+      rate_100_plus = (w_100p + 25 * pr_100p) / (w_scoring_v + 25),
+      hold_rate_eb = (w_holds + 30 * pr_hold) / (w_legs_started + 30),
+      break_rate_eb = (w_breaks + 30 * pr_break) / (w_legs_rec + 30)
     )]
 
     ratings <- ratings |>
