@@ -75,18 +75,21 @@ fit_visit_profiles <- function(visits,
   names(tour_p) <- SCORE_BIN_LABELS
   bin_means <- vapply(bin_pools, mean, numeric(1))
 
-  # Helper: exponentially tilt tour_p so its expected value equals target_mean
-  tilt_probs <- function(target_mean) {
-    # Solve sum(p_i * exp(lambda * m_i) * m_i) / sum(p_i * exp(lambda * m_i)) = target_mean
+  # Helper: exponentially tilt ANY bin probability vector p0 so its expected value equals target_mean
+  tilt_from <- function(p0, target_mean) {
     target_mean <- max(min(bin_means) + 5, min(max(bin_means) - 5, target_mean))
+    p0 <- pmax(1e-6, p0)
+    p0 <- p0 / sum(p0)
+    if (abs(sum(p0 * bin_means) - target_mean) < 0.05) return(p0)
     f <- function(lam) {
-      w <- tour_p * exp(lam * (bin_means - 96))
+      w <- p0 * exp(lam * (bin_means - target_mean))
       sum(w * bin_means) / sum(w) - target_mean
     }
-    lam <- tryCatch(stats::uniroot(f, c(-0.08, 0.08))$root, error = function(e) 0)
-    w <- tour_p * exp(lam * (bin_means - 96))
+    lam <- tryCatch(stats::uniroot(f, c(-0.12, 0.12))$root, error = function(e) 0)
+    w <- p0 * exp(lam * (bin_means - target_mean))
     w / sum(w)
   }
+  tilt_probs <- function(target_mean) tilt_from(tour_p, target_mean)
 
   # Per-player empirical bin counts
   dt <- data.table::as.data.table(sc[, c("player_key", "sbin")])
@@ -125,9 +128,11 @@ fit_visit_profiles <- function(visits,
   for (i in seq_len(n_pl)) {
     g_idx <- max(1L, min(length(grid_vals), as.integer(round((base_r$target_scoring[i] - 65) / 0.5)) + 1L))
     prior_p <- grid_priors[[g_idx]]
-    # Mild calibration: anchor expected visit score to target_scoring even when empirical visits exist
     raw_shrunk <- (cnt_mat[i, ] + prior_visits * prior_p) / (base_r$n_v[i] + prior_visits)
-    p_mat[i, ] <- raw_shrunk
+    # Re-anchor shrunk visit distribution to target_scoring via min-KL exponential tilt
+    # (preserves individual style like Littler's 180s or Wade/Razma's T19 switching while
+    #  keeping visit-sim 3DA & win probabilities aligned with composite itg_rating!)
+    p_mat[i, ] <- tilt_from(raw_shrunk, base_r$target_scoring[i])
   }
 
   # Convert finishing_cva (probability excess per attempt, ~[-0.08, +0.08]) -> log-odds shift

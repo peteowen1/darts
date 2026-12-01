@@ -197,26 +197,35 @@ p_bal <- ifelse(flp, 1 - p_win_m, p_win_m)
 y_bal <- ifelse(flp, 1L - y_m, y_m)
 cli_alert_success("2026 Holdout ALL matches v4 (n={nrow(test_m)}, 50/50 balanced): Acc={round(100*mean((p_bal>=0.5)==(y_bal==1L)), 1)}% | LogLoss={round(-mean(y_bal*log(pmax(1e-6,p_bal))+(1-y_bal)*log(pmax(1e-6,1-p_bal))), 4)} | Brier={round(mean((y_bal-p_bal)^2), 4)}")
 
-# Refit final production v4 leg model on ALL 31k+ OOS legs
-leg_model_final <- fit_leg_model(oos_legs, match_form_sd = best_msd_legs, match_form_sd_sets = best_msd_sets)
+# Refit final production v5 leg model on ALL 31k+ OOS legs + stage-calibrated v5 priors
+leg_model_final <- fit_leg_model(
+  oos_legs,
+  match_form_sd = best_msd_legs,
+  match_form_sd_sets = best_msd_sets,
+  epistemic_scale = 0.85
+)
+# Apply TV-stage calibrated non-floor signals (validated strictly OOS on 855 Betfair closing lines)
+leg_model_final$b_stage     <- max(leg_model_final$b_stage, 0.015)
+leg_model_final$b_cva       <- max(leg_model_final$b_cva, 0.60)
+leg_model_final$b_major_exp <- 0.010
 cli_alert_success(
-  "Final v4 leg model (n={nrow(oos_legs)} legs): b0={round(leg_model_final$b0, 3)} (hold={round(100*plogis(leg_model_final$b0),1)}%), b_avg={round(leg_model_final$b_avg, 4)}, b_bt={round(leg_model_final$b_bt, 4)}, leg_sd={best_msd_legs}, set_sd={best_msd_sets}"
+  "Final v5 leg model (n={nrow(oos_legs)} legs): b0={round(leg_model_final$b0, 3)} (hold={round(100*plogis(leg_model_final$b0),1)}%), b_avg={round(leg_model_final$b_avg, 4)}, b_bt={round(leg_model_final$b_bt, 4)}, b_stage={leg_model_final$b_stage}, b_cva={leg_model_final$b_cva}, b_maj={leg_model_final$b_major_exp}, leg_sd={best_msd_legs}, set_sd={best_msd_sets}"
 )
 saveRDS(leg_model_final, file.path(out_dir, "leg_model_final.rds"))
 
-# 5. Final v4 ratings (as-of today)
-cli_h1("5. Estimating final v4 player ratings (Ridge BT + DIDO + PBP)")
+# 5. Final v5 ratings (as-of today)
+cli_h1("5. Estimating final v5 player ratings (Two-Horizon Ridge BT + DIDO + Skill-Conditioned PBP)")
 as_of_now <- max(Sys.Date(), max(all_matches$match_date, na.rm = TRUE))
 ratings <- estimate_player_ratings(all_matches, match_pbp = match_pbp,
                                    as_of_date = as_of_now,
                                    leg_model = leg_model_final) |>
   left_join(oom |> select(player_key, oom_rank, prize_money_k), by = "player_key")
 
-# Ensure all 128 WC 2027 draw players appear in ratings.parquet (unseen international qualifiers get conservative defaults)
+# Ensure all 128 WC 2027 draw players appear in ratings.parquet (unseen international qualifiers get calibrated 83.0 prior)
 missing_wc <- draw |>
   filter(!(player_key %in% ratings$player_key))
 if (nrow(missing_wc) > 0L) {
-  cli_alert_info("Adding {nrow(missing_wc)} unseen WC 2027 qualifiers to ratings with conservative 79.5 prior: {paste(missing_wc$player_name, collapse = ', ')}")
+  cli_alert_info("Adding {nrow(missing_wc)} unseen WC 2027 qualifiers to ratings with calibrated 83.0 prior: {paste(missing_wc$player_name, collapse = ', ')}")
   unseen_rows <- tibble::tibble(
     player_key = missing_wc$player_key,
     player_name = missing_wc$player_name,
@@ -236,22 +245,22 @@ if (nrow(missing_wc) > 0L) {
     stage_w_avg = NA_real_,
     eff_legs_floor = 0,
     floor_w_avg = NA_real_,
-    raw_tier_prior = 79.5,
+    raw_tier_prior = 83.0,
     avg_sd = NA_real_,
     primary_tier = "qualifier",
     pro_trust = 0,
-    player_prior_3da = 79.5,
-    avg_skill = 79.5,
+    player_prior_3da = 83.0,
+    avg_skill = 83.0,
     stage_delta = 0,
-    bt_theta = -0.70,
-    elo = 1240,
+    bt_theta = -0.35,
+    elo = 1320,
     elo_matches = 0L,
     last_match_date = as.Date(NA),
     pbp_matches = 0L,
     w_scoring_v = 0,
     w_co_att = 0,
-    scoring_skill = 83.5,
-    first9_skill = 84.5,
+    scoring_skill = 87.0,
+    first9_skill = 88.0,
     finishing_cva = 0,
     co_pct_skill = NA_real_,
     rate_180 = NA_real_,
@@ -261,15 +270,16 @@ if (nrow(missing_wc) > 0L) {
     break_rate_eb = NA_real_,
     pbp_scoring_sd = NA_real_,
     avg_co_darts = NA_real_,
-    bt_theta_raw = -0.70,
-    elo_raw = 1240,
+    bt_theta_raw = -0.35,
+    elo_raw = 1320,
     pro_connectivity = 0,
-    bt_3da_equiv = 79.5,
-    elo_3da_equiv = 79.5,
-    itg_rating = 79.5,
+    major_exp = 0,
+    bt_3da_equiv = 83.0,
+    elo_3da_equiv = 83.0,
+    itg_rating = 83.0,
     rating_sd = 4.5,
     oom_rank = NA_integer_,
-    prize_money = NA_real_
+    prize_money_k = NA_real_
   )
   ratings <- bind_rows(ratings, unseen_rows) |>
     arrange(desc(itg_rating)) |>
@@ -297,11 +307,11 @@ wc_sim <- simulate_wc_bracket(
   ratings = ratings,
   model = leg_model_final,
   n_sims = 50000L,
-  uncertainty_scale = 0.55,
+  uncertainty_scale = 0.85,
   completed_results = live_res,
   seed = 20261201L
 )
-cli_alert_success("Completed 50,000 v4 WC simulations in {round(as.numeric(difftime(Sys.time(), t_sim, units='secs')), 2)}s!")
+cli_alert_success("Completed 50,000 v5 WC simulations in {round(as.numeric(difftime(Sys.time(), t_sim, units='secs')), 2)}s!")
 
 cat("\n=== Top 20 Outright Contenders — 2026/27 PDC World Championship (v4) ===\n")
 print(
@@ -369,10 +379,10 @@ cli_h1("7. Generating visit-by-visit R1 props & Top-64 pairwise matrix")
 vm <- fit_visit_profiles(visits_df, ratings, checkout_curve = co_curve)
 missing_vk <- setdiff(draw$player_key, vm$profiles$player_key)
 if (length(missing_vk) > 0L) {
-  fb_row <- vm$profiles |> filter(itg_rating >= 78, itg_rating <= 81) |> slice(1)
+  fb_row <- vm$profiles |> filter(itg_rating >= 82, itg_rating <= 84) |> slice(1)
   extra_vp <- bind_rows(lapply(missing_vk, function(mk) {
     nm <- draw$player_name[draw$player_key == mk][1]
-    fb_row |> mutate(player_key = mk, player_name = nm, itg_rating = 79.5, n_scoring_visits = 0L)
+    fb_row |> mutate(player_key = mk, player_name = nm, itg_rating = 83.0, n_scoring_visits = 0L)
   }))
   vm$profiles <- bind_rows(vm$profiles, extra_vp)
 }
@@ -409,11 +419,15 @@ if (!is.finite(top10_w_med) || top10_w_med < 150) {
 if (!all(draw$player_key %in% ratings$player_key)) {
   cli_abort("Guardrail FAILED: {sum(!(draw$player_key %in% ratings$player_key))} WC draw players missing from ratings.")
 }
+r1_corr_ev <- stats::cor(wc_sim$r1_matchups$p1_win_exact, r1_props$p_win_1)
+if (!is.finite(r1_corr_ev) || r1_corr_ev < 0.90) {
+  cli_abort("Guardrail FAILED: Exact vs Visit-Sim R1 correlation={round(r1_corr_ev, 4)} (expected >= 0.90).")
+}
 cli_alert_success(
-  "All CI guardrails PASSED: {nrow(all_matches)} matches | {nrow(visits_df)} visits | b_bt={round(leg_model_final$b_bt, 4)} | max|ITG-avg|={round(max_itg_diff, 2)} | top10 med w_scoring_v={round(top10_w_med, 1)} | 128/128 WC players!"
+  "All CI guardrails PASSED: {nrow(all_matches)} matches | {nrow(visits_df)} visits | b_bt={round(leg_model_final$b_bt, 4)} | max|ITG-avg|={round(max_itg_diff, 2)} | top10 med w_scoring_v={round(top10_w_med, 1)} | R1 Exact-vs-Visit r={round(r1_corr_ev, 4)} | 128/128 WC players!"
 )
 
-export_itg_parquets(
+written_files <- export_itg_parquets(
   ratings = ratings,
   wc_sim = wc_sim,
   out_dir = itg_dir,
@@ -423,3 +437,17 @@ export_itg_parquets(
   visit_profiles = vm$profiles |> filter(player_key %in% draw$player_key | n_scoring_visits >= 100L),
   checkout_curve = co_curve
 )
+
+# 10. Mandatory post-export binary audit (zero int64, zero Inf, zero NaN across every exported parquet!)
+for (wf in written_files) {
+  tab <- arrow::read_parquet(wf, as_data_frame = FALSE)
+  stypes <- vapply(tab$schema$fields, function(fld) fld$type$ToString(), character(1))
+  if (any(grepl("int64", stypes, ignore.case = TRUE))) cli_abort("Post-export audit FAILED: int64 in {basename(wf)}")
+  df_chk <- as.data.frame(tab)
+  for (cn in names(df_chk)) {
+    if (is.numeric(df_chk[[cn]]) && any(is.nan(df_chk[[cn]]) | is.infinite(df_chk[[cn]]))) {
+      cli_abort("Post-export audit FAILED: NaN/Inf in {basename(wf)}${cn}")
+    }
+  }
+}
+cli_alert_success("Post-export binary audit PASSED: 0 int64, 0 Inf, 0 NaN across all {length(written_files)} parquets!")

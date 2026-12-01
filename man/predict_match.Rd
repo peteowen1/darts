@@ -2,7 +2,7 @@
 % Please edit documentation in R/player_ratings.R
 \name{predict_match}
 \alias{predict_match}
-\title{Predict exact (form-variance integrated) match win probability between two players}
+\title{Predict exact (form + epistemic variance integrated) match win probability}
 \usage{
 predict_match(
   player1,
@@ -13,7 +13,9 @@ predict_match(
   first_to_legs = 3L,
   tiebreak_deciding_set = TRUE,
   model = fit_leg_model(),
-  default_avg = 80
+  default_avg = 84.5,
+  default_bt = -0.25,
+  default_sd = 4.5
 )
 }
 \arguments{
@@ -31,12 +33,16 @@ predict_match(
 
 \item{model}{\code{"darts_leg_model"} from \code{\link[=fit_leg_model]{fit_leg_model()}}.}
 
-\item{default_avg}{Fallback \code{avg_skill} if a player is unseen.}
+\item{default_avg}{Fallback \code{avg_skill} if a player is unseen (default \code{84.5}).}
+
+\item{default_bt}{Fallback \code{bt_theta} if a player is unseen (default \code{-0.25}).}
+
+\item{default_sd}{Fallback \code{rating_sd} if a player is unseen (default \code{4.5}).}
 }
 \value{
 A 1-row tibble with ratings, hold probabilities, \code{p_win_1}, \code{p_win_2},
 \code{fair_odds_1}, \code{fair_odds_2}.
 }
 \description{
-Predict exact (form-variance integrated) match win probability between two players
+Predict exact (form + epistemic variance integrated) match win probability
 }

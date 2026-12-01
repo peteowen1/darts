@@ -13,6 +13,8 @@ predict_leg_probs(
   p2_cva = NULL,
   p1_stage = NULL,
   p2_stage = NULL,
+  p1_major_exp = NULL,
+  p2_major_exp = NULL,
   model = fit_leg_model(),
   form_shock = 0,
   bull_slope = 0.22
@@ -26,6 +28,8 @@ predict_leg_probs(
 \item{p1_cva, p2_cva}{Optional numeric vectors of \code{finishing_cva}.}
 
 \item{p1_stage, p2_stage}{Optional numeric vectors of \code{stage_delta}.}
+
+\item{p1_major_exp, p2_major_exp}{Optional numeric vectors of \code{log1p(n_major_matches)}.}
 
 \item{model}{A \code{"darts_leg_model"} object from \code{\link[=fit_leg_model]{fit_leg_model()}}.}
 

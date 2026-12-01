@@ -10,12 +10,12 @@ simulate_wc_bracket(
   model = fit_leg_model(),
   format_tbl = wc_format_2027(),
   n_sims = 50000L,
-  uncertainty_scale = 0.65,
+  uncertainty_scale = 0.85,
   completed_results = NULL,
   seed = 2027L,
-  default_avg = 79.5,
-  default_bt = -0.7,
-  default_sd = 3.5
+  default_avg = 84.5,
+  default_bt = -0.25,
+  default_sd = 4.5
 )
 }
 \arguments{

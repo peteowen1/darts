@@ -20,7 +20,7 @@ utils::globalVariables(c(
   "is_checkout_attempt", "is_dido", "is_pro_tier", "is_sets", "is_stage",
   "is_starter",
   "itg_rating", "last_match_date", "leg_id", "leg_won", "legs_against",
-  "legs_for", "legs_received", "legs_started", "legs_won", "market_id", "match_avg_skill",
+  "legs_for", "legs_received", "legs_started", "legs_won", "major_exp", "market_id", "match_avg_skill",
   "match_date", "match_id", "match_num", "n", "n_100_plus", "n_12_darter", "n_140_plus",
   "n_15_darter", "n_180", "n_co_darts", "n_first9", "n_legs", "n_matches",
   "n_pro_matches", "n_scoring_visits", "n_v", "n_visits", "oom_rank",
