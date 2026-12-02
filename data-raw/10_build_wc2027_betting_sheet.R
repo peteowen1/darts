@@ -555,7 +555,11 @@ for (i in seq_len(nrow(bf_book))) {
 live_board <- bind_rows(priced_rows) |>
   # Keep all Match Odds / Props / Specials + all 128 in-draw Outright runners (drop non-draw dead outright runners cleanly)
   filter(in_draw | category != "Futures") |>
-  arrange(desc(best_side %in% c("BACK", "LAY")), desc(coalesce(ev_pct, -999)), desc(coalesce(edge_pp, -999)))
+  arrange(
+    desc(best_side %in% c("BACK", "LAY") & coalesce(edge_pp, -99) >= 3.0 & !is_unseen),
+    desc(coalesce(edge_pp, -999)),
+    desc(coalesce(ev_pct, -999))
+  )
 
 cli_alert_success("Priced {nrow(live_board)} live Betfair runners (in-draw): {sum(live_board$best_side == 'BACK')} BACK, {sum(live_board$best_side == 'LAY')} LAY, {sum(live_board$best_side == 'PASS')} PASS")
 
