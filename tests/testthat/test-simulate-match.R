@@ -45,3 +45,51 @@ test_that("sim_match_sets_vec converges to prob_match_sets_exact", {
                                     sudden_death_at = 5L))
   expect_equal(sim_r3, exact_r3, tolerance = 0.01)
 })
+
+test_that("prob_match_live_state matches pre-match exact DP at 0-0, obeys symmetry, and updates on live form", {
+  # At (0-0 sets, 0-0 legs), 50/50 bull-off average MUST equal prob_match_integrated() to 1e-10!
+  p_pre_sets <- prob_match_integrated(eta_skill = 0.25, b0 = 0.50, match_form_sd = 0.35,
+                                      format = "sets", first_to = 4L, p_bull_1 = 0.5,
+                                      tiebreak_deciding_set = TRUE)
+  p_l1 <- prob_match_live_state(0.25, b0 = 0.50, format = "sets", first_to = 4L,
+                                sets_1 = 0L, sets_2 = 0L, legs_1 = 0L, legs_2 = 0L,
+                                p1_serves_leg = TRUE, match_form_sd = 0.35, tiebreak_deciding_set = TRUE)
+  p_l2 <- prob_match_live_state(0.25, b0 = 0.50, format = "sets", first_to = 4L,
+                                sets_1 = 0L, sets_2 = 0L, legs_1 = 0L, legs_2 = 0L,
+                                p1_serves_leg = FALSE, match_form_sd = 0.35, tiebreak_deciding_set = TRUE)
+  expect_equal(0.5 * p_l1 + 0.5 * p_l2, p_pre_sets, tolerance = 1e-10)
+
+  # Same exact identity for leg-play (Bo11)
+  p_pre_legs <- prob_match_integrated(eta_skill = -0.15, b0 = 0.50, match_form_sd = 0.25,
+                                      format = "legs", first_to = 6L, p_bull_1 = 0.5)
+  pl_a <- prob_match_live_state(-0.15, b0 = 0.50, format = "legs", first_to = 6L,
+                                legs_1 = 0L, legs_2 = 0L, p1_serves_leg = TRUE, match_form_sd = 0.25)
+  pl_b <- prob_match_live_state(-0.15, b0 = 0.50, format = "legs", first_to = 6L,
+                                legs_1 = 0L, legs_2 = 0L, p1_serves_leg = FALSE, match_form_sd = 0.25)
+  expect_equal(0.5 * pl_a + 0.5 * pl_b, p_pre_legs, tolerance = 1e-10)
+
+  # Mid-match symmetry: swapping players, sets, legs, and server sums to 1.0
+  p_mid_1 <- prob_match_live_state(0.20, b0 = 0.50, format = "sets", first_to = 4L,
+                                   sets_1 = 2L, sets_2 = 1L, legs_1 = 2L, legs_2 = 1L,
+                                   p1_serves_leg = TRUE, p1_serves_next_set = FALSE, match_form_sd = 0.30)
+  p_mid_2 <- prob_match_live_state(-0.20, b0 = 0.50, format = "sets", first_to = 4L,
+                                   sets_1 = 1L, sets_2 = 2L, legs_1 = 1L, legs_2 = 2L,
+                                   p1_serves_leg = FALSE, p1_serves_next_set = TRUE, match_form_sd = 0.30)
+  expect_equal(p_mid_1 + p_mid_2, 1.0, tolerance = 1e-10)
+
+  # Deciding-set tiebreak sudden-death (3-3 sets, 5-5 legs in Bo7) equals exact sudden-death bull prob
+  p_sd <- prob_match_live_state(0.0, b0 = 0.50, format = "sets", first_to = 4L,
+                                sets_1 = 3L, sets_2 = 3L, legs_1 = 5L, legs_2 = 5L,
+                                p1_serves_leg = TRUE, match_form_sd = 0.0, tiebreak_deciding_set = TRUE)
+  expect_equal(p_sd, 0.5, tolerance = 1e-10)
+
+  # Bayesian in-match 3DA surge increases live win probability strictly
+  p_base  <- prob_match_live_state(0.0, b0 = 0.50, format = "sets", first_to = 4L,
+                                   sets_1 = 1L, sets_2 = 1L, legs_1 = 0L, legs_2 = 0L,
+                                   p1_serves_leg = TRUE, match_form_sd = 0.40)
+  p_surge <- prob_match_live_state(0.0, b0 = 0.50, format = "sets", first_to = 4L,
+                                   sets_1 = 1L, sets_2 = 1L, legs_1 = 0L, legs_2 = 0L,
+                                   p1_serves_leg = TRUE, match_form_sd = 0.40,
+                                   live_3da_diff = 8.0, legs_played = 8L)
+  expect_gt(p_surge, p_base + 0.05)
+})

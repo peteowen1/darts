@@ -325,7 +325,206 @@ prob_match_integrated <- function(eta_skill,
              1.1544053947,  2.3667594107,  3.7504397177)
   gh_w <- c(0.0005482689, 0.0307571240, 0.2401231786, 0.4571428571,
             0.2401231786, 0.0307571240, 0.0005482689)
+  gh_w <- gh_w / sum(gh_w)
 
   sum(gh_w * vapply(eta_skill + match_form_sd * gh_z, eval_at, numeric(1)))
+}
+
+#' Exact live in-match win probability from any mid-match scoreline
+#'
+#' Computes Player 1's exact conditional match win probability from any live
+#' mid-match state (`sets_1`, `sets_2`, `legs_1`, `legs_2`, and who throws
+#' first in the current leg and next set), integrated over match-day form
+#' variance (`match_form_sd`) via 7-point Gauss-Hermite quadrature. Optionally
+#' applies Bayesian in-match form updating when live match 3-dart averages
+#' (`live_3da_1`, `live_3da_2`) and `legs_played` are supplied.
+#'
+#' @param eta_skill Pre-match expected leg-logit skill edge for Player 1.
+#' @param b0 Base leg-hold log-odds intercept.
+#' @param format `"sets"` or `"legs"`.
+#' @param first_to Sets (if `"sets"`) or legs (if `"legs"`) required to win.
+#' @param first_to_legs Legs per set (default `3L`; ignored for `"legs"`).
+#' @param sets_1,sets_2 Current sets won (for `"sets"` format; default `0L`).
+#' @param legs_1,legs_2 Current legs won in the active set (or match for `"legs"`).
+#' @param p1_serves_leg Logical; `TRUE` if Player 1 throws first in the next leg.
+#' @param p1_serves_next_set Optional logical; `TRUE` if Player 1 throws first
+#'   in the *next* set (`sets_1 + sets_2 + 1`). If `NULL`, inferred from
+#'   alternating set parity starting from `p1_serves_leg` at `(0, 0)` of current set.
+#' @param match_form_sd Pre-match SD of match-day form differential on leg-logit scale.
+#' @param tiebreak_deciding_set Logical; deciding-set win-by-2 tiebreak rule.
+#' @param sudden_death_at Sudden-death tie score in deciding set (default `5L`).
+#' @param p_bull_1 Bull-off win probability for sudden-death leg (default `0.5`).
+#' @param live_3da_diff Optional observed `(live_3da_1 - live_3da_2) - (pre_3da_1 - pre_3da_2)`
+#'   in-match 3DA residual for Bayesian form-shock updating.
+#' @param legs_played Optional total completed legs played so far (used only when
+#'   `live_3da_diff` is provided).
+#' @return Numeric scalar live win probability for Player 1 in `[0, 1]`.
+#' @export
+prob_match_live_state <- function(eta_skill,
+                                  b0 = DARTS_DEFAULTS$base_hold_logit,
+                                  format = c("sets", "legs"),
+                                  first_to = 3L,
+                                  first_to_legs = 3L,
+                                  sets_1 = 0L,
+                                  sets_2 = 0L,
+                                  legs_1 = 0L,
+                                  legs_2 = 0L,
+                                  p1_serves_leg = TRUE,
+                                  p1_serves_next_set = NULL,
+                                  match_form_sd = 0.25,
+                                  tiebreak_deciding_set = TRUE,
+                                  sudden_death_at = 5L,
+                                  p_bull_1 = 0.5,
+                                  live_3da_diff = NULL,
+                                  legs_played = NULL) {
+  format <- match.arg(format)
+  S <- as.integer(first_to)
+  L <- as.integer(first_to_legs)
+  s1 <- as.integer(sets_1); s2 <- as.integer(sets_2)
+  l1 <- as.integer(legs_1); l2 <- as.integer(legs_2)
+
+  # Terminal checks
+  if (format == "legs") {
+    if (l1 >= S) return(1.0)
+    if (l2 >= S) return(0.0)
+  } else {
+    if (s1 >= S) return(1.0)
+    if (s2 >= S) return(0.0)
+  }
+
+  # Optional Conjugate Normal-Normal Bayesian update of match-day form shock delta
+  # Prior: delta ~ N(0, match_form_sd^2); live 3DA diff residual has SD ~ 16 / sqrt(legs_played)
+  post_mean <- eta_skill
+  post_sd   <- if (is.null(match_form_sd) || is.na(match_form_sd)) 0 else max(0, match_form_sd)
+  if (!is.null(live_3da_diff) && is.finite(live_3da_diff) && post_sd > 0) {
+    lp_n <- as.numeric(legs_played %||% (if (format == "legs") (l1 + l2) else ((s1 + s2) * 3.8 + l1 + l2)))
+    if (lp_n >= 2) {
+      # Map 3DA differential residual to leg-logit scale (~0.085 per 3DA pt); leg-level obs SD ~ 1.35/sqrt(n)
+      obs_eta <- 0.085 * live_3da_diff
+      obs_var <- (1.35^2) / lp_n
+      prior_var <- post_sd^2
+      kalman_k <- prior_var / (prior_var + obs_var)
+      post_mean <- eta_skill + kalman_k * obs_eta
+      post_sd   <- sqrt((1 - kalman_k) * prior_var)
+    }
+  }
+
+  # Infer who serves next set from current set's starter parity if not supplied
+  if (is.null(p1_serves_next_set)) {
+    p1_started_cur_set <- if (((l1 + l2) %% 2L) == 0L) isTRUE(p1_serves_leg) else !isTRUE(p1_serves_leg)
+    p1_serves_next_set <- !p1_started_cur_set
+  }
+
+  eval_live <- function(e) {
+    ph1 <- stats::plogis(b0 + e)
+    ph2 <- stats::plogis(b0 - e)
+    p_brk1 <- 1 - ph2
+
+    if (format == "legs") {
+      # Exact backward DP from (l1, l2) to first_to = S
+      dp0 <- matrix(0, nrow = S + 1L, ncol = S + 1L) # P1 serves
+      dp1 <- matrix(0, nrow = S + 1L, ncol = S + 1L) # P2 serves
+      dp0[S + 1L, seq_len(S)] <- 1
+      dp1[S + 1L, seq_len(S)] <- 1
+      for (i in seq(S - 1L, l1, by = -1L)) {
+        for (j in seq(S - 1L, l2, by = -1L)) {
+          dp0[i + 1L, j + 1L] <- ph1 * dp1[i + 2L, j + 1L] + (1 - ph1) * dp1[i + 1L, j + 2L]
+          dp1[i + 1L, j + 1L] <- p_brk1 * dp0[i + 2L, j + 1L] + (1 - p_brk1) * dp0[i + 1L, j + 2L]
+        }
+      }
+      return(if (isTRUE(p1_serves_leg)) dp0[l1 + 1L, l2 + 1L] else dp1[l1 + 1L, l2 + 1L])
+    }
+
+    # Set-format exact backward DP:
+    # 1. Exact conditional probability of winning the CURRENT set from (l1, l2, p1_serves_leg)
+    is_dec <- isTRUE(tiebreak_deciding_set) && (s1 == S - 1L) && (s2 == S - 1L)
+    if (!is_dec) {
+      # Standard first-to-L set
+      if (l1 >= L) {
+        p_cur_set <- 1.0
+      } else if (l2 >= L) {
+        p_cur_set <- 0.0
+      } else {
+        d0 <- matrix(0, nrow = L + 1L, ncol = L + 1L)
+        d1 <- matrix(0, nrow = L + 1L, ncol = L + 1L)
+        d0[L + 1L, seq_len(L)] <- 1; d1[L + 1L, seq_len(L)] <- 1
+        for (i in seq(L - 1L, l1, by = -1L)) {
+          for (j in seq(L - 1L, l2, by = -1L)) {
+            d0[i + 1L, j + 1L] <- ph1 * d1[i + 2L, j + 1L] + (1 - ph1) * d1[i + 1L, j + 2L]
+            d1[i + 1L, j + 1L] <- p_brk1 * d0[i + 2L, j + 1L] + (1 - p_brk1) * d0[i + 1L, j + 2L]
+          }
+        }
+        p_cur_set <- if (isTRUE(p1_serves_leg)) d0[l1 + 1L, l2 + 1L] else d1[l1 + 1L, l2 + 1L]
+      }
+    } else {
+      # Deciding set win-by-2 up to sudden_death_at (default 5-5)
+      sd_n <- as.integer(sudden_death_at)
+      if ((l1 >= L && (l1 - l2) >= 2L) || l1 > sd_n) return(1.0)
+      if ((l2 >= L && (l2 - l1) >= 2L) || l2 > sd_n) return(0.0)
+      p_sd <- p_bull_1 * ph1 + (1 - p_bull_1) * p_brk1
+      if (l1 == sd_n && l2 == sd_n) return(p_sd)
+      max_l <- sd_n + 1L
+      d0 <- matrix(0, nrow = max_l + 1L, ncol = max_l + 1L)
+      d1 <- matrix(0, nrow = max_l + 1L, ncol = max_l + 1L)
+      d0[sd_n + 1L, sd_n + 1L] <- p_sd
+      d1[sd_n + 1L, sd_n + 1L] <- p_sd
+      for (s_tot in seq(2L * sd_n - 1L, l1 + l2, by = -1L)) {
+        for (i in max(0L, s_tot - max_l):min(max_l, s_tot)) {
+          j <- s_tot - i
+          if (i < 0L || j < 0L || i > max_l || j > max_l) next
+          if ((i >= L && (i - j) >= 2L) || (i > sd_n && j == sd_n)) {
+            d0[i + 1L, j + 1L] <- 1; d1[i + 1L, j + 1L] <- 1
+          } else if ((j >= L && (j - i) >= 2L) || (j > sd_n && i == sd_n)) {
+            d0[i + 1L, j + 1L] <- 0; d1[i + 1L, j + 1L] <- 0
+          } else if (i < max_l && j < max_l) {
+            w0 <- if ((i + 1L >= L && (i + 1L - j) >= 2L) || (i + 1L > sd_n)) 1 else d1[i + 2L, j + 1L]
+            l0 <- if ((j + 1L >= L && (j + 1L - i) >= 2L) || (j + 1L > sd_n)) 0 else d1[i + 1L, j + 2L]
+            d0[i + 1L, j + 1L] <- ph1 * w0 + (1 - ph1) * l0
+
+            w1 <- if ((i + 1L >= L && (i + 1L - j) >= 2L) || (i + 1L > sd_n)) 1 else d0[i + 2L, j + 1L]
+            l1v <- if ((j + 1L >= L && (j + 1L - i) >= 2L) || (j + 1L > sd_n)) 0 else d0[i + 1L, j + 2L]
+            d1[i + 1L, j + 1L] <- p_brk1 * w1 + (1 - p_brk1) * l1v
+          }
+        }
+      }
+      return(if (isTRUE(p1_serves_leg)) d0[l1 + 1L, l2 + 1L] else d1[l1 + 1L, l2 + 1L])
+    }
+
+    # 2. Exact match DP over remaining sets from (s1 + 1, s2) and (s1, s2 + 1)
+    p_set_s1 <- prob_set_exact(ph1, ph2, first_to_legs = L, p1_starts = TRUE, tiebreak = FALSE)
+    p_set_s2 <- prob_set_exact(ph1, ph2, first_to_legs = L, p1_starts = FALSE, tiebreak = FALSE)
+    p_dec_s1 <- if (tiebreak_deciding_set) {
+      prob_set_exact(ph1, ph2, first_to_legs = L, p1_starts = TRUE, tiebreak = TRUE,
+                     sudden_death_at = sudden_death_at, p_bull_1 = p_bull_1)
+    } else p_set_s1
+    p_dec_s2 <- if (tiebreak_deciding_set) {
+      prob_set_exact(ph1, ph2, first_to_legs = L, p1_starts = FALSE, tiebreak = TRUE,
+                     sudden_death_at = sudden_death_at, p_bull_1 = p_bull_1)
+    } else p_set_s2
+
+    M0 <- matrix(0, nrow = S + 1L, ncol = S + 1L) # P1 serves next set
+    M1 <- matrix(0, nrow = S + 1L, ncol = S + 1L) # P2 serves next set
+    M0[S + 1L, seq_len(S)] <- 1; M1[S + 1L, seq_len(S)] <- 1
+    for (i in seq(S - 1L, s1, by = -1L)) {
+      for (j in seq(S - 1L, s2, by = -1L)) {
+        ps0 <- if (i == S - 1L && j == S - 1L) p_dec_s1 else p_set_s1
+        ps1 <- if (i == S - 1L && j == S - 1L) p_dec_s2 else p_set_s2
+        M0[i + 1L, j + 1L] <- ps0 * M1[i + 2L, j + 1L] + (1 - ps0) * M1[i + 1L, j + 2L]
+        M1[i + 1L, j + 1L] <- ps1 * M0[i + 2L, j + 1L] + (1 - ps1) * M0[i + 1L, j + 2L]
+      }
+    }
+
+    p_if_win_set  <- if (isTRUE(p1_serves_next_set)) M0[s1 + 2L, s2 + 1L] else M1[s1 + 2L, s2 + 1L]
+    p_if_lose_set <- if (isTRUE(p1_serves_next_set)) M0[s1 + 1L, s2 + 2L] else M1[s1 + 1L, s2 + 2L]
+    p_cur_set * p_if_win_set + (1 - p_cur_set) * p_if_lose_set
+  }
+
+  if (post_sd <= 0) return(eval_live(post_mean))
+  gh_z <- c(-3.7504397177, -2.3667594107, -1.1544053947, 0.0,
+             1.1544053947,  2.3667594107,  3.7504397177)
+  gh_w <- c(0.0005482689, 0.0307571240, 0.2401231786, 0.4571428571,
+            0.2401231786, 0.0307571240, 0.0005482689)
+  gh_w <- gh_w / sum(gh_w)
+  sum(gh_w * vapply(post_mean + post_sd * gh_z, eval_live, numeric(1)))
 }
 
