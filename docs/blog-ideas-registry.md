@@ -26,6 +26,7 @@ A living editorial and quantitative research backlog powered by our **`94,046`-m
 | 11 | **The "9-Darter Economy" & Scoring Ceilings: How Often Should Ally Pally See a Perfect Leg?** | `RESEARCH` | Exact visit-by-visit simulation of 9-darter, 12-darter, and 170-checkout frequencies across the 127-match WC bracket | During WC |
 | 12 | **Do Big-Stage Players Really Exist? Testing the "TV Stage Delta" Across 3,366 Major Matches** | `READY` | **YES (`r = +0.291`, `n = 77` pros)**! Consistent TV risers (**Littler `+4.38/+1.84`**, **Aspinall `+1.55/+2.52`**, **van Veen `+1.52/+1.44`**) vs floor droppers (**Searle `−2.01/−1.46`**, **Gilding `−1.76/−1.75`**) | Pre-WC / Premier League |
 | 13 | **The Real Hot-Hand in Darts: Within-Tournament Momentum vs. Leg-to-Leg Streaks** | `READY` | Within-tournament surge predicts next-round 3DA (`t = +17.52`, `p = 6.7e-65`) & wins (`p = 0.0006`!), while leg-to-leg correlation is flat (`r ≈ +0.022` across Lags 1–8) — proving whole-match/whole-week form! | During WC (R2–QF) |
+| 14 | **The 2026/27 Ally Pally Draw Audit: Quarter of Death, Dream Paths & R1 Title Leverage** | `READY` | **Q1** holds `42.0%` of title equity (`top4_itg = 97.0`) vs **Q3** (`13.3%`, `95.6`); **Gian van Veen (`88.9`)** & **MvG (`89.4`)** have the softest paths to QF while **Searle (`93.1`)**, **Rock (`92.2`)** & **Wade (`91.9`, vs Beau Greaves)** face the gauntlet | Dec 9–11 (WC Preview) |
 
 ---
 

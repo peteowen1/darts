@@ -39,6 +39,15 @@ test_that("simulate_wc_bracket preserves exact round probability sums and locked
   # Locked upset check
   expect_equal(s$p_L64[s$player_key == "player 001"], 0)
   expect_equal(s$p_L64[s$player_key == "player 002"], 1)
+
+  # Draw difficulty & title leverage analytics checks
+  expect_true(all(c("r1_opp_rating", "path_difficulty_qf", "quarter_strength",
+                    "half_strength", "r1_title_leverage_pp") %in% names(s)))
+  expect_true("match_title_leverage_pp" %in% names(sim$r1_matchups))
+  expect_false(anyNA(s$path_difficulty_qf))
+  expect_true(all(s$r1_title_leverage_pp >= 0 & s$r1_title_leverage_pp <= 100))
+  # Top half (slots 1..64) has higher ratings than bottom half -> higher half_strength
+  expect_gt(s$half_strength[1], s$half_strength[128])
 })
 
 test_that("estimate_player_ratings uses skill-conditioned EB priors for sparse PBP", {
