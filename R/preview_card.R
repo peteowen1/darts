@@ -88,7 +88,7 @@ generate_match_preview_svg <- function(player1,
     sv <- sim_match_visits(r1$player_name[1], r2$player_name[1], visit_model,
                            first_to_sets = first_to, n_sims = 1200L, seed = 2027L)
     top2 <- utils::head(sv$scorelines, 2L)
-    sc_txt <- paste(sprintf("%s (%.0f%%)", top2$scoreline, 100 * top2$prob), collapse = " · ")
+    sc_txt <- paste(sprintf("%s (%.0f%%)", top2$scoreline, 100 * top2$prob), collapse = " | ")
     props_line <- sprintf(
       "Exp 180s: %.1f (%.1f vs %.1f)   |   Top Scorelines: %s   |   O3.5 Sets: %.2f   |   170 CO: %.1f%%",
       sv$summary$exp_180_total, sv$summary$exp_180_p1, sv$summary$exp_180_p2,
@@ -148,14 +148,14 @@ generate_match_preview_svg <- function(player1,
     </linearGradient>
   </defs>
   <rect width="820" height="515" rx="16" fill="url(#bg)" stroke="#263348" stroke-width="2"/>
-  <text x="40" y="34" fill="#38bdf8" font-size="11" font-weight="700" letter-spacing="1.2">%s  •  %s</text>
-  <text x="780" y="34" fill="#64748b" font-size="11" font-weight="600" text-anchor="end">IN THE GAME  •  MODEL v6</text>
+  <text x="40" y="34" fill="#38bdf8" font-size="11" font-weight="700" letter-spacing="1.2">%s  &#8226;  %s</text>
+  <text x="780" y="34" fill="#64748b" font-size="11" font-weight="600" text-anchor="end">IN THE GAME  &#8226;  MODEL v6</text>
 
   <text x="40" y="76" fill="#f8fafc" font-size="26" font-weight="800">%s</text>
-  <text x="40" y="96" fill="#38bdf8" font-size="12" font-weight="600">%s  •  ITG %.1f</text>
+  <text x="40" y="96" fill="#38bdf8" font-size="12" font-weight="600">%s  &#8226;  ITG %.1f</text>
 
   <text x="780" y="76" fill="#f8fafc" font-size="26" font-weight="800" text-anchor="end">%s</text>
-  <text x="780" y="96" fill="#f59e0b" font-size="12" font-weight="600" text-anchor="end">%s  •  ITG %.1f</text>
+  <text x="780" y="96" fill="#f59e0b" font-size="12" font-weight="600" text-anchor="end">%s  &#8226;  ITG %.1f</text>
 
   <!-- Win Probability Bar -->
   <text x="40" y="130" fill="#38bdf8" font-size="22" font-weight="800">%.1f%%</text>
