@@ -90,7 +90,7 @@ simulate_wc_bracket <- function(draw,
         dplyr::mutate(
           live_delta = dplyr::if_else(
             !is.na(live_avg),
-            pmax(-2.5, pmin(2.5, 0.15 * (live_n / (live_n + 1)) * (live_avg - avg_skill))),
+            pmax(-2.5, pmin(2.5, 0.22 * (live_n / (live_n + 1)) * (live_avg - avg_skill))),
             0
           ),
           avg_skill = avg_skill + live_delta
@@ -181,6 +181,54 @@ simulate_wc_bracket <- function(draw,
   probs <- reach_counts / n_sims
   safe_odds <- function(p) ifelse(p > 0, round(1 / p, 2), NA_real_)
 
+  # Bracket Path Difficulty & Title Leverage analytics (deterministic, 0 extra MC cost!)
+  itg_v <- dr$itg_rating
+  r1_opp_r <- numeric(128L)
+  exp_opp_r2 <- numeric(128L)
+  exp_opp_r3 <- numeric(128L)
+  exp_opp_r4 <- numeric(128L)
+  q_str <- numeric(128L)
+  h_str <- numeric(128L)
+
+  w_avg_safe <- function(idx, w) {
+    sw <- sum(w, na.rm = TRUE)
+    if (sw > 0) sum(w * itg_v[idx], na.rm = TRUE) / sw else mean(itg_v[idx], na.rm = TRUE)
+  }
+
+  for (i in seq_len(128L)) {
+    # R1 partner in 2-slot pod
+    pair_base <- ((i - 1L) %/% 2L) * 2L
+    r1_opp <- if ((i %% 2L) == 1L) i + 1L else i - 1L
+    r1_opp_r[i] <- itg_v[r1_opp]
+
+    # R2 potential opponents: the other 2 slots in the 4-slot pod
+    pod4_base <- ((i - 1L) %/% 4L) * 4L
+    pod4 <- (pod4_base + 1L):(pod4_base + 4L)
+    opp2 <- setdiff(pod4, c(i, r1_opp))
+    exp_opp_r2[i] <- w_avg_safe(opp2, probs[opp2, "L64"])
+
+    # R3 potential opponents: the other 4 slots in the 8-slot pod
+    pod8_base <- ((i - 1L) %/% 8L) * 8L
+    pod8 <- (pod8_base + 1L):(pod8_base + 8L)
+    opp3 <- setdiff(pod8, pod4)
+    exp_opp_r3[i] <- w_avg_safe(opp3, probs[opp3, "L32"])
+
+    # R4 potential opponents: the other 8 slots in the 16-slot section
+    pod16_base <- ((i - 1L) %/% 16L) * 16L
+    pod16 <- (pod16_base + 1L):(pod16_base + 16L)
+    opp4 <- setdiff(pod16, pod8)
+    exp_opp_r4[i] <- w_avg_safe(opp4, probs[opp4, "L16"])
+
+    # Quarter & Half top-4 contender strength (excluding self)
+    q_idx <- setdiff(which(dr$quarter == dr$quarter[i]), i)
+    q_str[i] <- mean(sort(itg_v[q_idx], decreasing = TRUE)[seq_len(min(4L, length(q_idx)))])
+    h_grp <- if (i <= 64L) seq_len(64L) else 65L:128L
+    h_idx <- setdiff(h_grp, i)
+    h_str[i] <- mean(sort(itg_v[h_idx], decreasing = TRUE)[seq_len(min(4L, length(h_idx)))])
+  }
+  path_diff_qf <- (r1_opp_r + exp_opp_r2 + exp_opp_r3 + exp_opp_r4) / 4
+  r1_lev_pp <- ifelse(probs[, "L64"] > 1e-6, 100 * probs[, "Winner"] / probs[, "L64"], 0)
+
   summary_tbl <- dr |>
     dplyr::mutate(
       p_L64 = probs[, "L64"],
@@ -196,7 +244,12 @@ simulate_wc_bracket <- function(draw,
       odds_QF = safe_odds(p_QF),
       odds_SF = safe_odds(p_SF),
       odds_Final = safe_odds(p_Final),
-      odds_Winner = safe_odds(p_Winner)
+      odds_Winner = safe_odds(p_Winner),
+      r1_opp_rating = round(r1_opp_r, 2),
+      path_difficulty_qf = round(path_diff_qf, 2),
+      quarter_strength = round(q_str, 2),
+      half_strength = round(h_str, 2),
+      r1_title_leverage_pp = round(r1_lev_pp, 3)
     )
 
   # Exact (match-form-integrated) Round 1 matchup table (64 matches)
@@ -242,7 +295,8 @@ simulate_wc_bracket <- function(draw,
       p1_win_exact = p1_exact,
       p1_win_sim = probs[i1, "L64"],
       p1_fair_odds = round(1 / p1_exact, 3),
-      p2_fair_odds = round(1 / (1 - p1_exact), 3)
+      p2_fair_odds = round(1 / (1 - p1_exact), 3),
+      match_title_leverage_pp = round(r1_lev_pp[i1] + r1_lev_pp[i2], 3)
     )
   })
 

@@ -17,16 +17,16 @@ dc_matches <- read_parquet(file.path(cache_dir, "dc_matches_raw.parquet"))
 
 wc_keys <- unique(draw$player_key)
 
-# Select priority matches for rich visit-by-visit PBP (~10,000+ matches / ~1M+ visits):
-#   1. 100% of 2025-2026 PDC Players Championship matches (~8,630 floor ProTour matches)
+# Select priority matches for rich visit-by-visit PBP (~14,800+ matches / ~1.35M+ visits):
+#   1. 100% of 2024-2026 PDC Players Championship matches (~12,435 floor ProTour matches)
 #   2. Up to 55 most recent 2025-2026 matches per WC 2027 player (including new WDF/regional!)
 #   3. Up to 25 older (2023-2024) matches for WC players with <20 matches in 2025-2026
 dc_valid <- dc_matches |>
   filter(!is.na(p1_legs), !is.na(p2_legs), (p1_legs + p2_legs) > 0L,
          !is.na(match_id), nzchar(match_id))
 
-pc2526_ids <- dc_valid |>
-  filter(year %in% c(2025L, 2026L), tier == "players_championship") |>
+pc2426_ids <- dc_valid |>
+  filter(year %in% c(2024L, 2025L, 2026L), tier == "players_championship") |>
   pull(match_id)
 
 dc_wc_recent <- dc_valid |>
@@ -55,9 +55,9 @@ if (length(sparse_keys) > 0L) {
     group_by(player_key) |>
     slice_head(n = 25L) |>
     ungroup()
-  target_ids <- unique(c(pc2526_ids, long_ids$match_id, extra_ids$match_id))
+  target_ids <- unique(c(pc2426_ids, long_ids$match_id, extra_ids$match_id))
 } else {
-  target_ids <- unique(c(pc2526_ids, long_ids$match_id))
+  target_ids <- unique(c(pc2426_ids, long_ids$match_id))
 }
 
 cli_h1("Harvesting visit-by-visit PBP for {length(target_ids)} priority WC-field matches")
