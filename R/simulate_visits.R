@@ -491,6 +491,7 @@ sim_match_visits <- function(player1,
   p_m180_1   <- (sum(c1_od > c2_od) + 0.5) / (n_sims + 1.5)
   p_m180_2   <- (sum(c2_od > c1_od) + 0.5) / (n_sims + 1.5)
   p_m180_tie <- (sum(c1_od == c2_od) + 0.5) / (n_sims + 1.5)
+  tot_180_od <- c1_od + c2_od
 
   summary_row <- tibble::tibble(
     player1 = r1$player_name[1],
@@ -513,8 +514,22 @@ sim_match_visits <- function(player1,
     p_most_180_1 = p_m180_1,
     p_most_180_2 = p_m180_2,
     p_most_180_tie = p_m180_tie,
+    p_tot_180_o35 = mean(tot_180_od >= 4L),
+    p_tot_180_o45 = mean(tot_180_od >= 5L),
+    p_tot_180_o55 = mean(tot_180_od >= 6L),
+    p_tot_180_o65 = mean(tot_180_od >= 7L),
+    p_tot_180_o75 = mean(tot_180_od >= 8L),
+    p_p1_180_o15  = mean(c1_od >= 2L),
+    p_p1_180_o25  = mean(c1_od >= 3L),
+    p_p1_180_o35  = mean(c1_od >= 4L),
+    p_p2_180_o15  = mean(c2_od >= 2L),
+    p_p2_180_o25  = mean(c2_od >= 3L),
+    p_p2_180_o35  = mean(c2_od >= 4L),
     exp_high_checkout = mean(max_co),
     p_ton_plus_co = mean(max_co >= 100L),
+    p_hco_o1105   = mean(max_co >= 111L),
+    p_hco_o1205   = mean(max_co >= 121L),
+    p_hco_o1305   = mean(max_co >= 131L),
     p_170_checkout = mean(max_co == 170L),
     p_nine_darter = mean(has_9d),
     p1_sim_3da = 3 * sum(pool_h1$p1_pts + pool_h2$p1_pts) / sum(pool_h1$p1_darts + pool_h2$p1_darts),
@@ -524,6 +539,6 @@ sim_match_visits <- function(player1,
   list(
     summary = summary_row,
     scorelines = score_tbl,
-    sims = list(p1_180s = c1_od, p2_180s = c2_od, p1_180s_raw = m180_1, p2_180s_raw = m180_2)
+    sims = list(p1_180s = c1_od, p2_180s = c2_od, p1_180s_raw = m180_1, p2_180s_raw = m180_2, max_co = max_co)
   )
 }

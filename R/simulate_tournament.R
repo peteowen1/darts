@@ -358,7 +358,8 @@ wc_pairwise_matrix <- function(draw_or_players,
   msd <- model$match_form_sd %||% 0
   msd_sets <- model$match_form_sd_sets %||% msd
   ep_sc <- model$epistemic_scale %||% 0.85
-  eta_per_3da <- max(0.08, model$b_avg + 0.10 * model$b_bt)
+  eta_sc <- model$eta_scale %||% 1.0
+  eta_per_3da <- max(0.08, model$b_avg + 0.10 * model$b_bt) * eta_sc
 
   rows <- lapply(seq_len(nrow(pairs)), function(idx) {
     i <- pairs$i[idx]; j <- pairs$j[idx]
@@ -370,12 +371,16 @@ wc_pairwise_matrix <- function(draw_or_players,
       pl$major_exp[i], pl$major_exp[j],
       model = model
     )
-    tot_sd <- sqrt(msd_sets^2 + (ep_sc * eta_per_3da)^2 * (pl$rating_sd[i]^2 + pl$rating_sd[j]^2))
-    p5  <- prob_match_integrated(lp$eta_skill, model$b0, tot_sd, "sets", 3L, 3L, lp$p_bull_1, FALSE)
-    p7  <- prob_match_integrated(lp$eta_skill, model$b0, tot_sd, "sets", 4L, 3L, lp$p_bull_1, TRUE)
-    p9  <- prob_match_integrated(lp$eta_skill, model$b0, tot_sd, "sets", 5L, 3L, lp$p_bull_1, TRUE)
-    p11 <- prob_match_integrated(lp$eta_skill, model$b0, tot_sd, "sets", 6L, 3L, lp$p_bull_1, TRUE)
-    p13 <- prob_match_integrated(lp$eta_skill, model$b0, tot_sd, "sets", 7L, 3L, lp$p_bull_1, TRUE)
+    ep_var <- (ep_sc * eta_per_3da)^2 * (pl$rating_sd[i]^2 + pl$rating_sd[j]^2)
+    sd_for <- function(ft_sets) {
+      # Same empirically validated long-match dampening as simulate_wc_bracket()
+      sqrt((msd_sets * sqrt(3 / ft_sets)^0.35)^2 + ep_var)
+    }
+    p5  <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(3L), "sets", 3L, 3L, lp$p_bull_1, FALSE)
+    p7  <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(4L), "sets", 4L, 3L, lp$p_bull_1, TRUE)
+    p9  <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(5L), "sets", 5L, 3L, lp$p_bull_1, TRUE)
+    p11 <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(6L), "sets", 6L, 3L, lp$p_bull_1, TRUE)
+    p13 <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(7L), "sets", 7L, 3L, lp$p_bull_1, TRUE)
 
     tibble::tibble(
       p1_key = pl$player_key[i], p1_name = pl$player_name[i],

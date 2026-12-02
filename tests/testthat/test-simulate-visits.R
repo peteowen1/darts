@@ -30,4 +30,16 @@ test_that("fit_visit_profiles and sim_match_visits produce valid 501 match simul
   expect_gt(sim$summary$exp_180_total, 1.0)
   expect_equal(sum(sim$scorelines$prob), 1.0, tolerance = 1e-9)
   expect_gt(sim$summary$p1_sim_3da, sim$summary$p2_sim_3da)
+
+  # Expanded Total 180s O/U, Player 180s O/U, and Highest Checkout O/U monotonicity
+  s <- sim$summary
+  expect_true(s$p_tot_180_o35 >= s$p_tot_180_o45 && s$p_tot_180_o45 >= s$p_tot_180_o55 &&
+                s$p_tot_180_o55 >= s$p_tot_180_o65 && s$p_tot_180_o65 >= s$p_tot_180_o75)
+  expect_true(s$p_p1_180_o15 >= s$p_p1_180_o25 && s$p_p1_180_o25 >= s$p_p1_180_o35)
+  expect_true(s$p_p2_180_o15 >= s$p_p2_180_o25 && s$p_p2_180_o25 >= s$p_p2_180_o35)
+  expect_true(s$p_ton_plus_co >= s$p_hco_o1105 && s$p_hco_o1105 >= s$p_hco_o1205 &&
+                s$p_hco_o1205 >= s$p_hco_o1305 && s$p_hco_o1305 >= s$p_170_checkout)
+  expect_equal(s$p_most_180_1 + s$p_most_180_2 + s$p_most_180_tie, 1.0, tolerance = 1e-9)
+  expect_equal(length(sim$sims$p1_180s), 600L)
+  expect_equal(length(sim$sims$max_co), 600L)
 })

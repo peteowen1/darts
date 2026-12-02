@@ -80,3 +80,44 @@ test_that("estimate_player_ratings uses skill-conditioned EB priors for sparse P
   expect_gt(s$rate_180, c_row$rate_180 + 0.03)
   expect_gt(s$hold_rate_eb, c_row$hold_rate_eb + 0.08)
 })
+
+test_that("wc_pairwise_matrix scales monotonically from Bo5 to Bo13 and live 3DA momentum boosts hot winners", {
+  draw <- tibble::tibble(
+    slot = 1:128,
+    quarter = as.integer(ceiling((1:128) / 32)),
+    section = as.integer(ceiling((1:128) / 16)),
+    r1_match = as.integer(ceiling((1:128) / 2)),
+    seed = ifelse(1:128 <= 32, 1:128, NA_integer_),
+    player_name = sprintf("Player %03d", 1:128),
+    player_key = sprintf("player %03d", 1:128)
+  )
+  ratings <- tibble::tibble(
+    player_key = draw$player_key,
+    player_name = draw$player_name,
+    itg_rating = seq(102, 78, length.out = 128),
+    rating_sd = rep(1.2, 128),
+    bt_theta = seq(1.5, -1.0, length.out = 128),
+    elo = seq(1750, 1300, length.out = 128),
+    avg_skill = seq(102, 78, length.out = 128),
+    scoring_skill = seq(106, 82, length.out = 128),
+    finishing_cva = rep(0, 128),
+    stage_delta = rep(0, 128),
+    major_exp = rep(2, 128),
+    n_matches = rep(40L, 128),
+    eff_legs_total = rep(200, 128)
+  )
+
+  pw <- wc_pairwise_matrix(draw, ratings, max_players = 4L)
+  r12 <- pw[pw$p1_key == "player 001" & pw$p2_key == "player 004", ]
+  expect_true(r12$p_bo5 < r12$p_bo7 && r12$p_bo7 < r12$p_bo9 &&
+                r12$p_bo9 < r12$p_bo11 && r12$p_bo11 < r12$p_bo13)
+
+  # Live momentum check: hot R1 3DA (112 vs 94) should raise Player 001 title odds
+  res_cold <- tibble::tibble(round = 1L, match_num = 1L, p1_key = "player 001", p2_key = "player 002",
+                             p1_avg = 92.0, p2_avg = 88.0, winner_key = "player 001")
+  res_hot  <- tibble::tibble(round = 1L, match_num = 1L, p1_key = "player 001", p2_key = "player 002",
+                             p1_avg = 112.0, p2_avg = 88.0, winner_key = "player 001")
+  s_cold <- simulate_wc_bracket(draw, ratings, n_sims = 4000L, completed_results = res_cold, seed = 7L)
+  s_hot  <- simulate_wc_bracket(draw, ratings, n_sims = 4000L, completed_results = res_hot,  seed = 7L)
+  expect_gt(s_hot$summary$p_Winner[1], s_cold$summary$p_Winner[1])
+})

@@ -14,6 +14,7 @@
 
 args <- commandArgs(trailingOnly = TRUE)
 rebuild_roi <- "--rebuild-roi" %in% args
+keep_tmp    <- "--keep-tmp" %in% args
 
 pkg_root <- if (file.exists("DESCRIPTION")) "." else "C:/dev/darts"
 devtools::load_all(pkg_root, quiet = TRUE)
@@ -202,10 +203,13 @@ bf_book <- fetch_bf_orderbook(wc_mkts$market_id, chunk_size = 5L) |>
   )
 
 # Compute market-level clean fair implied probabilities & overround
+# Ignore dummy Exchange placeholder ticks (back <= 1.02 when lay >= 1.50, or lay >= 500 when back <= 20)
 bf_book <- bf_book |>
   mutate(
-    raw_back_p = if_else(!is.na(back_price) & back_price > 1.0, 1 / back_price, NA_real_),
-    raw_lay_p  = if_else(!is.na(lay_price)  & lay_price  > 1.0, 1 / lay_price,  NA_real_),
+    is_junk_back = !is.na(back_price) & back_price <= 1.02 & !is.na(lay_price) & lay_price >= 1.50,
+    is_junk_lay  = !is.na(lay_price)  & lay_price  >= 500  & !is.na(back_price) & back_price <= 20,
+    raw_back_p = if_else(!is.na(back_price) & back_price > 1.0 & !is_junk_back, 1 / back_price, NA_real_),
+    raw_lay_p  = if_else(!is.na(lay_price)  & lay_price  > 1.0 & !is_junk_lay,  1 / lay_price,  NA_real_),
     raw_mid_p  = case_when(
       !is.na(raw_back_p) & !is.na(raw_lay_p) ~ 0.5 * (raw_back_p + raw_lay_p),
       !is.na(raw_back_p) ~ raw_back_p,
@@ -214,6 +218,7 @@ bf_book <- bf_book |>
       TRUE ~ NA_real_
     )
   ) |>
+  select(-is_junk_back, -is_junk_lay) |>
   group_by(market_id, abs_hc = abs(handicap)) |>
   mutate(
     mkt_sum_mid  = sum(raw_mid_p, na.rm = TRUE),
@@ -554,6 +559,32 @@ for (i in seq_len(nrow(bf_book))) {
   if (!is.na(bp) && !is.na(lp) && bp > 1.01 && lp > 1.01 && ((1 / bp - 1 / lp) > 0.08)) fl <- c(fl, "WIDE_SPREAD")
   if (nzchar(extra_note)) fl <- c(fl, extra_note)
 
+  # Market-Aware Bayesian Edge Shrinkage (shrinks model toward Betfair fair prob proportional to epistemic rating_sd)
+  sd_self <- NA_real_; sd_opp <- NA_real_
+  h_sd <- sim_lut[sim_lut$player_key == sel_key, , drop = FALSE]
+  if (nrow(h_sd) >= 1L) sd_self <- h_sd$rating_sd[1]
+  if (category %in% c("Match Odds", "Match Props") && !is.na(row$event) && grepl("\\s+v\\s+", row$event)) {
+    ek_sd <- parse_ev(row$event)
+    if (!anyNA(ek_sd)) {
+      ok_sd <- if (sel_key == ek_sd[1]) ek_sd[2] else ek_sd[1]
+      oh_sd <- sim_lut[sim_lut$player_key == ok_sd, , drop = FALSE]
+      if (nrow(oh_sd) >= 1L) sd_opp <- oh_sd$rating_sd[1]
+    }
+  }
+  comb_sd <- if (!is.na(sd_self) && !is.na(sd_opp)) sqrt(sd_self^2 + sd_opp^2) else coalesce(sd_self, 2.5)
+  w_mod <- if (match_unseen) 0.10 else max(0.15, min(0.70, 1 / (1 + (comb_sd / 2.2)^2)))
+  bf_fp <- row$bf_fair_p
+  shrunk_p <- if (!is.na(mod_p) && !is.na(bf_fp) && mod_p > 1e-5 && mod_p < 1 - 1e-5 && bf_fp > 1e-5 && bf_fp < 1 - 1e-5) {
+    stats::plogis(w_mod * stats::qlogis(mod_p) + (1 - w_mod) * stats::qlogis(bf_fp))
+  } else {
+    mod_p
+  }
+  shrunk_edge <- if (!is.na(shrunk_p) && !is.na(action_odds) && action_odds > 1.01) {
+    if (best_side == "LAY") 100 * (1 / action_odds - shrunk_p) else 100 * (shrunk_p - 1 / action_odds)
+  } else {
+    NA_real_
+  }
+
   priced_rows[[i]] <- tibble::tibble(
     category      = category,
     market        = row$market,
@@ -586,7 +617,10 @@ for (i in seq_len(nrow(bf_book))) {
     ev_pct        = round(best_ev, 2),
     kelly_full    = round(best_kf, 5),
     qkelly_1k     = round(min(0.05, 0.25 * best_kf) * 1000, 2),
-    flags         = paste(fl, collapse = ", ")
+    flags         = paste(fl, collapse = ", "),
+    shrunk_prob   = round(shrunk_p, 5),
+    shrunk_edge_pp = round(shrunk_edge, 2),
+    w_mod         = round(w_mod, 2)
   )
 }
 
@@ -618,6 +652,7 @@ r1_card <- match_df |>
     p_p1_minus_15_sets, p_p2_plus_15_sets, p_over_35_sets, p_decider_set,
     exp_180_p1, exp_180_p2, exp_180_total,
     p_most_180_1, p_most_180_2, p_most_180_tie,
+    any_of(c("p_tot_180_o45", "p_tot_180_o55", "p_tot_180_o65", "p_hco_o1205")),
     p_170_checkout, p_nine_darter
   ), by = "r1_match") |>
   left_join(bf_mo_live |> select(p1_key = sel_key, P1_BF_Back = back_price, P1_BF_Lay = lay_price, Matched_AUD = total_matched, Start_Local = start_local), by = "p1_key") |>
@@ -626,7 +661,11 @@ r1_card <- match_df |>
     e1 = if_else(!is.na(P1_BF_Back) & P1_BF_Back > 1.01, 100 * (p1_win_exact - 1 / P1_BF_Back), NA_real_),
     e2 = if_else(!is.na(P2_BF_Back) & P2_BF_Back > 1.01, 100 * ((1 - p1_win_exact) - 1 / P2_BF_Back), NA_real_),
     Best_MO_Edge_pp = round(pmax(coalesce(e1, -99), coalesce(e2, -99)), 2),
-    Best_MO_Edge_pp = if_else(Best_MO_Edge_pp < -90, NA_real_, Best_MO_Edge_pp)
+    Best_MO_Edge_pp = if_else(Best_MO_Edge_pp < -90, NA_real_, Best_MO_Edge_pp),
+    .o45 = if ("p_tot_180_o45" %in% names(props_df)) p_tot_180_o45 else NA_real_,
+    .o55 = if ("p_tot_180_o55" %in% names(props_df)) p_tot_180_o55 else NA_real_,
+    .o65 = if ("p_tot_180_o65" %in% names(props_df)) p_tot_180_o65 else NA_real_,
+    .hco = if ("p_hco_o1205" %in% names(props_df)) p_hco_o1205 else NA_real_
   ) |>
   transmute(
     R1_Match = r1_match,
@@ -650,6 +689,10 @@ r1_card <- match_df |>
     M180_P1_Fair = round(1 / pmax(1e-4, p_most_180_1), 2),
     M180_P2_Fair = round(1 / pmax(1e-4, p_most_180_2), 2),
     M180_Tie_Fair = round(1 / pmax(1e-4, p_most_180_tie), 2),
+    Tot180_O45_Fair = if_else(!is.na(.o45), round(1 / pmax(1e-4, .o45), 2), NA_real_),
+    Tot180_O55_Fair = if_else(!is.na(.o55), round(1 / pmax(1e-4, .o55), 2), NA_real_),
+    Tot180_O65_Fair = if_else(!is.na(.o65), round(1 / pmax(1e-4, .o65), 2), NA_real_),
+    HCO_O1205_Fair  = if_else(!is.na(.hco), round(1 / pmax(1e-4, .hco), 2), NA_real_),
     Top_Score = sprintf("%s (%.0f%%)", top_scoreline, 100 * top_scoreline_prob),
     CO170_Fair = round(1 / pmax(1e-4, p_170_checkout), 1),
     Title_Lev_pp = round(match_title_leverage_pp, 2)
@@ -764,9 +807,11 @@ py_script <- file.path(pkg_root, "data-raw/10b_export_betting_sheet_xlsx.py")
 py_status <- system2("python", args = c(shQuote(py_script), shQuote(sheet_dir)))
 if (py_status != 0L) cli_alert_warning("Excel export returned exit code {py_status}")
 
-# Clean up temporary CSV bridge files
-unlink(file.path(sheet_dir, c("_tmp_live_board.csv", "_tmp_r1_props.csv", "_tmp_futures_card.csv",
-                              "_tmp_specials_card.csv", "_tmp_past_roi.csv", "_tmp_meta.json")))
+# Clean up temporary CSV bridge files unless --keep-tmp (used before 10c_sync_google_sheet.py)
+if (!keep_tmp) {
+  unlink(file.path(sheet_dir, c("_tmp_live_board.csv", "_tmp_r1_props.csv", "_tmp_futures_card.csv",
+                                "_tmp_specials_card.csv", "_tmp_past_roi.csv", "_tmp_meta.json")))
+}
 
 # ------------------------------------------------------------------------------
 # 7. Build Equity Curves from Past OOS Bet Ledger & Render Interactive HTML
@@ -804,6 +849,24 @@ curves_obj <- list(
   )
 )
 
+# Build Live In-Play Trading Calculator payload (128 WC players + Model v6 params)
+inplay_players <- sim_df |>
+  arrange(desc(itg_rating)) |>
+  transmute(
+    name = player_name, key = player_key, seed = seed, qtr = quarter,
+    itg = round(itg_rating, 1), avg = round(avg_skill, 2), bt = round(bt_theta, 4),
+    cva = round(finishing_cva, 4), stg = round(stage_delta, 2),
+    maj = round(major_exp, 3), sd = round(rating_sd, 2)
+  )
+inplay_params <- list(
+  b0 = leg_mod$b0, b_avg = leg_mod$b_avg, b_bt = leg_mod$b_bt,
+  b_stage = leg_mod$b_stage, b_cva = leg_mod$b_cva, b_maj = leg_mod$b_major_exp %||% 0.010,
+  eta_scale = leg_mod$eta_scale %||% 0.92,
+  leg_sd = leg_mod$match_form_sd %||% 0.25,
+  set_sd = leg_mod$match_form_sd_sets %||% 0.40,
+  ep_sc  = leg_mod$epistemic_scale %||% 0.85
+)
+
 payload_json <- toJSON(
   list(
     meta     = meta_list,
@@ -812,7 +875,8 @@ payload_json <- toJSON(
     curves   = curves_obj,
     r1_card  = r1_card,
     futures  = futures_card,
-    specials = specials_card
+    specials = specials_card,
+    inplay   = list(players = inplay_players, params = inplay_params)
   ),
   auto_unbox = TRUE, na = "null", digits = 5
 )
@@ -974,6 +1038,7 @@ html_template <- '<!DOCTYPE html>
     <button class="tab-btn active" data-tab="live">1. Live Betfair WC 2027 Board</button>
     <button class="tab-btn" data-tab="roi">2. Past OOS ROI &amp; Calibration Cuts (2021–2026)</button>
     <button class="tab-btn" data-tab="card">3. Model Fair Price Card (Futures, R1 Props &amp; Specials)</button>
+    <button class="tab-btn" data-tab="inplay">4. Live In-Play Trading Calculator</button>
   </div>
 
   <!-- ================= TAB 1: LIVE BETFAIR BOARD ================= -->
@@ -989,6 +1054,13 @@ html_template <- '<!DOCTYPE html>
     </div>
 
     <div class="controls">
+      <div class="ctrl">
+        <label>Prob Mode</label>
+        <select id="in-probmode">
+          <option value="raw" selected>Raw Model v6</option>
+          <option value="shrunk">Market-Shrunk (Bayesian)</option>
+        </select>
+      </div>
       <div class="ctrl"><label>Bankroll ($ AUD)</label><input type="number" id="in-bankroll" value="1000" min="50" step="100" /></div>
       <div class="ctrl"><label>BF Comm (%)</label><input type="number" id="in-comm" value="2.0" min="0" max="10" step="0.5" /></div>
       <div class="ctrl">
@@ -1176,6 +1248,7 @@ html_template <- '<!DOCTYPE html>
             <th>P1 Fair</th><th>P2 Fair</th><th>BF Back 1/2</th>
             <th>P1 -1.5</th><th>P2 +1.5</th><th>O 3.5 Sets</th><th>Decider</th>
             <th>Exp 180s</th><th>180s P1</th><th>180s P2</th><th>180s Tie</th>
+            <th>O4.5 180s</th><th>O5.5 180s</th><th>O6.5 180s</th><th>HCO O120.5</th>
             <th class="left">Top Score</th><th>170 CO</th><th>Title Lev</th>
           </tr>
         </thead>
@@ -1208,6 +1281,58 @@ html_template <- '<!DOCTYPE html>
       </table>
     </div>
   </section>
+
+  <!-- ================= TAB 4: LIVE IN-PLAY TRADING CALCULATOR ================= -->
+  <section id="tab-inplay" class="tab-panel">
+    <div class="notice">
+      <strong>Exact Model v6 Live In-Play Engine (<code>prob_match_live_state()</code>):</strong>
+      Exact mid-set &amp; mid-match Dynamic Programming (with 5–5 deciding-set tiebreak) integrated via 7-point Gauss-Hermite quadrature + live Bayesian 3DA form updating.
+      Enter the live Ally Pally score and optional Betfair in-play odds for instant live Fair Odds, Edge &amp; Quarter-Kelly!
+    </div>
+    <div class="controls">
+      <div class="ctrl"><label>Player 1</label><select id="ip-p1" style="min-width:190px;"></select></div>
+      <div class="ctrl"><label>Player 2</label><select id="ip-p2" style="min-width:190px;"></select></div>
+      <div class="ctrl">
+        <label>Format</label>
+        <select id="ip-fmt">
+          <option value="sets:3:0">WC R1 / R2 (BO5, FT3 Sets)</option>
+          <option value="sets:4:1">WC R3 / R4 (BO7, FT4 Sets + TB)</option>
+          <option value="sets:5:1">WC QF (BO9, FT5 Sets + TB)</option>
+          <option value="sets:6:1">WC SF (BO11, FT6 Sets + TB)</option>
+          <option value="sets:7:1">WC Final (BO13, FT7 Sets + TB)</option>
+          <option value="legs:6:0">Legs FT6 (Euro Tour / PC)</option>
+          <option value="legs:10:0">Legs FT10 (TV Major)</option>
+          <option value="legs:16:0">Legs FT16 (Matchplay/GS)</option>
+        </select>
+      </div>
+      <div class="ctrl"><label>P1 Sets</label><input type="number" id="ip-s1" value="0" min="0" max="6" style="width:70px;" /></div>
+      <div class="ctrl"><label>P2 Sets</label><input type="number" id="ip-s2" value="0" min="0" max="6" style="width:70px;" /></div>
+      <div class="ctrl"><label>P1 Legs</label><input type="number" id="ip-l1" value="0" min="0" max="15" style="width:70px;" /></div>
+      <div class="ctrl"><label>P2 Legs</label><input type="number" id="ip-l2" value="0" min="0" max="15" style="width:70px;" /></div>
+      <div class="ctrl">
+        <label>Next Leg Throw</label>
+        <select id="ip-srv"><option value="1">Player 1</option><option value="2">Player 2</option></select>
+      </div>
+      <div class="ctrl">
+        <label>Current Set Starter</label>
+        <select id="ip-setsrv"><option value="1">Player 1</option><option value="2">Player 2</option></select>
+      </div>
+    </div>
+    <div class="controls">
+      <div class="ctrl"><label>P1 Live 3DA (opt)</label><input type="number" id="ip-avg1" placeholder="e.g. 102.5" step="0.5" style="width:110px;" /></div>
+      <div class="ctrl"><label>P2 Live 3DA (opt)</label><input type="number" id="ip-avg2" placeholder="e.g. 96.0" step="0.5" style="width:110px;" /></div>
+      <div class="ctrl"><label>Total Legs Done</label><input type="number" id="ip-legs" value="0" min="0" max="60" style="width:95px;" /></div>
+      <div class="ctrl"><label>Live BF Back P1</label><input type="number" id="ip-bf1" placeholder="e.g. 1.75" step="0.02" style="width:110px;" /></div>
+      <div class="ctrl"><label>Live BF Back P2</label><input type="number" id="ip-bf2" placeholder="e.g. 2.24" step="0.02" style="width:110px;" /></div>
+      <div class="ctrl"><label>Bankroll ($)</label><input type="number" id="ip-bank" value="1000" step="100" style="width:100px;" /></div>
+    </div>
+    <div class="kpis" id="ip-kpis">
+      <div class="kpi"><div class="lbl" id="ip-lbl1">Player 1 Live Win %</div><div class="val pos" id="ip-p1-win">-</div><div class="sub" id="ip-p1-fair">-</div></div>
+      <div class="kpi"><div class="lbl" id="ip-lbl2">Player 2 Live Win %</div><div class="val" id="ip-p2-win">-</div><div class="sub" id="ip-p2-fair">-</div></div>
+      <div class="kpi"><div class="lbl">Live Leg Hold (P1 / P2)</div><div class="val" id="ip-holds">-</div><div class="sub" id="ip-form-note">Pre-match baseline</div></div>
+      <div class="kpi"><div class="lbl">Best Live Betfair Signal</div><div class="val pos" id="ip-signal">-</div><div class="sub" id="ip-signal-sub">Enter live BF odds to calculate edge</div></div>
+    </div>
+  </section>
 </div>
 
 <script>
@@ -1236,13 +1361,15 @@ document.getElementById("live-notice").innerHTML =
 
 // Compute dynamic Exchange Back/Lay edge, EV & Kelly for each live row
 function evalLiveRows() {
+  const probMode = document.getElementById("in-probmode").value;
   const bankroll = Math.max(10, parseFloat(document.getElementById("in-bankroll").value) || 1000);
   const comm     = Math.max(0, Math.min(0.2, (parseFloat(document.getElementById("in-comm").value) || 2) / 100));
   const kMult    = parseFloat(document.getElementById("in-kelly").value) || 0.25;
   const maxCap   = parseFloat(document.getElementById("in-cap").value) || 0.05;
 
   return DATA.live.map(r => {
-    const pm = r.model_prob;
+    const pm = (probMode === "shrunk" && r.shrunk_prob !== null && r.shrunk_prob !== undefined) ? r.shrunk_prob : r.model_prob;
+    const dyn_fair = (pm !== null && pm > 1e-6) ? (1 / pm) : r.model_fair_odds;
     const bp = r.back_price;
     const lp = r.lay_price;
     let dyn_side = "PASS", dyn_edge = null, dyn_ev = null, dyn_kf = 0, dyn_stake = 0, dyn_odds = null, dyn_sz = 0;
@@ -1275,7 +1402,7 @@ function evalLiveRows() {
         dyn_stake = Math.min(maxCap, kMult * dyn_kf) * bankroll;
       }
     }
-    return { ...r, dyn_side, dyn_edge, dyn_ev, dyn_kf, dyn_stake, dyn_odds, dyn_sz };
+    return { ...r, model_prob: pm, model_fair_odds: dyn_fair, dyn_side, dyn_edge, dyn_ev, dyn_kf, dyn_stake, dyn_odds, dyn_sz };
   });
 }
 
@@ -1502,6 +1629,10 @@ function renderCards() {
     <td>${fmtNum(r.M180_P1_Fair,2)}</td>
     <td>${fmtNum(r.M180_P2_Fair,2)}</td>
     <td>${fmtNum(r.M180_Tie_Fair,2)}</td>
+    <td>${fmtNum(r.Tot180_O45_Fair,2)}</td>
+    <td>${fmtNum(r.Tot180_O55_Fair,2)}</td>
+    <td>${fmtNum(r.Tot180_O65_Fair,2)}</td>
+    <td>${fmtNum(r.HCO_O1205_Fair,2)}</td>
     <td class="left dim">${r.Top_Score}</td>
     <td>${fmtNum(r.CO170_Fair,1)}</td>
     <td>${fmtNum(r.Title_Lev_pp,2)}</td>
@@ -1561,7 +1692,7 @@ document.querySelectorAll("#side-chips .chip").forEach(ch => {
     ch.classList.add("active"); state.side = ch.dataset.side; renderLive();
   });
 });
-["in-bankroll","in-comm","in-kelly","in-cap","in-minedge","in-maxodds","in-search","chk-dedupe","chk-liq","chk-unseen","chk-sparse"].forEach(id => {
+["in-probmode","in-bankroll","in-comm","in-kelly","in-cap","in-minedge","in-maxodds","in-search","chk-dedupe","chk-liq","chk-unseen","chk-sparse"].forEach(id => {
   document.getElementById(id).addEventListener("input", renderLive);
   document.getElementById(id).addEventListener("change", renderLive);
 });
@@ -1602,12 +1733,186 @@ document.querySelectorAll("#tab-card .subtabs .chip").forEach(ch => {
 });
 document.getElementById("card-search").addEventListener("input", renderCards);
 
+// ================= TAB 4: LIVE IN-PLAY TRADING CALCULATOR =================
+const plogis = x => 1 / (1 + Math.exp(-x));
+const GH_Z = [-3.7504397177, -2.3667594107, -1.1544053947, 0.0, 1.1544053947, 2.3667594107, 3.7504397177];
+const GH_W_RAW = [0.0005482689, 0.0307571240, 0.2401231786, 0.4571428571, 0.2401231786, 0.0307571240, 0.0005482689];
+const GH_W = GH_W_RAW.map(w => w / GH_W_RAW.reduce((a,b)=>a+b, 0));
+
+function probLegRaceFrom(ph1, ph2, l1_0, l2_0, target, p1ServesNow, tiebreak, pBull) {
+  const pOn = ph1, pBrk = 1 - ph2;
+  if (!tiebreak) {
+    if (l1_0 >= target) return 1;
+    if (l2_0 >= target) return 0;
+    const dp = Array.from({length: target + 1}, () => new Float64Array(target + 1));
+    for (let j = 0; j < target; j++) dp[target][j] = 1;
+    const k0 = l1_0 + l2_0;
+    for (let i = target - 1; i >= l1_0; i--) {
+      for (let j = target - 1; j >= l2_0; j--) {
+        const srv1 = (((i + j - k0) % 2 === 0) ? p1ServesNow : !p1ServesNow);
+        const p = srv1 ? pOn : pBrk;
+        dp[i][j] = p * dp[i + 1][j] + (1 - p) * dp[i][j + 1];
+      }
+    }
+    return dp[l1_0][l2_0];
+  }
+  const sd = 5;
+  if (l1_0 >= target && l1_0 - l2_0 >= 2) return 1;
+  if (l2_0 >= target && l2_0 - l1_0 >= 2) return 0;
+  if (l1_0 >= sd && l2_0 >= sd) return pBull * pOn + (1 - pBull) * pBrk;
+  const dp = Array.from({length: sd + 2}, () => new Float64Array(sd + 2));
+  dp[sd][sd] = pBull * pOn + (1 - pBull) * pBrk;
+  const k0 = l1_0 + l2_0;
+  for (let k = 2 * sd - 1; k >= k0; k--) {
+    const lo = Math.max(0, k - sd), hi = Math.min(sd, k);
+    for (let i = lo; i <= hi; i++) {
+      const j = k - i;
+      if (i >= target && i - j >= 2) { dp[i][j] = 1; continue; }
+      if (j >= target && j - i >= 2) { dp[i][j] = 0; continue; }
+      const vW = (i + 1 >= target && (i + 1) - j >= 2) ? 1 : dp[i + 1][j];
+      const vL = (j + 1 >= target && (j + 1) - i >= 2) ? 0 : dp[i][j + 1];
+      const srv1 = (((k - k0) % 2 === 0) ? p1ServesNow : !p1ServesNow);
+      const p = srv1 ? pOn : pBrk;
+      dp[i][j] = p * vW + (1 - p) * vL;
+    }
+  }
+  return dp[l1_0][l2_0];
+}
+
+function probMatchLiveStateJS(eta, b0, totSd, fmtType, firstTo, tbDec, s1, s2, l1, l2, p1NextLeg, p1SetStart) {
+  const evalAt = e => {
+    const ph1 = plogis(b0 + e), ph2 = plogis(b0 - e);
+    const pBull = Math.min(0.60, Math.max(0.40, plogis(0.22 * e)));
+    if (fmtType === "legs") {
+      return probLegRaceFrom(ph1, ph2, l1, l2, firstTo, p1NextLeg, false, pBull);
+    }
+    const S = firstTo;
+    if (s1 >= S) return 1;
+    if (s2 >= S) return 0;
+    const q1 = probLegRaceFrom(ph1, ph2, 0, 0, 3, true, false, pBull);
+    const q2 = probLegRaceFrom(ph1, ph2, 0, 0, 3, false, false, pBull);
+    const qd1 = tbDec ? probLegRaceFrom(ph1, ph2, 0, 0, 3, true, true, pBull) : q1;
+    const qd2 = tbDec ? probLegRaceFrom(ph1, ph2, 0, 0, 3, false, true, pBull) : q2;
+    const dp = Array.from({length: S + 1}, () => new Float64Array(S + 1));
+    for (let j = 0; j < S; j++) dp[S][j] = 1;
+    const s0 = s1 + s2;
+    for (let i = S - 1; i >= s1; i--) {
+      for (let j = S - 1; j >= s2; j--) {
+        if (i === s1 && j === s2) continue;
+        const p1St = (((i + j - s0) % 2 === 0) ? p1SetStart : !p1SetStart);
+        const isDec = (i === S - 1 && j === S - 1);
+        const q = isDec ? (p1St ? qd1 : qd2) : (p1St ? q1 : q2);
+        dp[i][j] = q * dp[i + 1][j] + (1 - q) * dp[i][j + 1];
+      }
+    }
+    const isDecNow = (s1 === S - 1 && s2 === S - 1);
+    const pCurSet = probLegRaceFrom(ph1, ph2, l1, l2, 3, p1NextLeg, tbDec && isDecNow, pBull);
+    return pCurSet * dp[s1 + 1][s2] + (1 - pCurSet) * dp[s1][s2 + 1];
+  };
+  let acc = 0;
+  for (let i = 0; i < GH_Z.length; i++) acc += GH_W[i] * evalAt(eta + totSd * GH_Z[i]);
+  return acc;
+}
+
+function initInPlay() {
+  const pls = (DATA.inplay && DATA.inplay.players) || [];
+  const s1 = document.getElementById("ip-p1"), s2 = document.getElementById("ip-p2");
+  pls.forEach((p, idx) => {
+    const lbl = `${p.name} (${p.itg}${p.seed ? ", #" + p.seed : ""})`;
+    s1.add(new Option(lbl, p.key));
+    s2.add(new Option(lbl, p.key));
+  });
+  if (pls.length >= 2) { s1.selectedIndex = 0; s2.selectedIndex = 1; }
+  ["ip-p1","ip-p2","ip-fmt","ip-s1","ip-s2","ip-l1","ip-l2","ip-srv","ip-setsrv","ip-avg1","ip-avg2","ip-legs","ip-bf1","ip-bf2","ip-bank"].forEach(id => {
+    document.getElementById(id).addEventListener("input", renderInPlay);
+    document.getElementById(id).addEventListener("change", renderInPlay);
+  });
+  renderInPlay();
+}
+
+function renderInPlay() {
+  const pls = DATA.inplay.players, par = DATA.inplay.params;
+  const p1 = pls.find(p => p.key === document.getElementById("ip-p1").value) || pls[0];
+  const p2 = pls.find(p => p.key === document.getElementById("ip-p2").value) || pls[1];
+  const [fmtType, ftStr, tbStr] = document.getElementById("ip-fmt").value.split(":");
+  const firstTo = parseInt(ftStr, 10), tbDec = tbStr === "1";
+  const s1 = Math.max(0, parseInt(document.getElementById("ip-s1").value, 10) || 0);
+  const s2 = Math.max(0, parseInt(document.getElementById("ip-s2").value, 10) || 0);
+  const l1 = Math.max(0, parseInt(document.getElementById("ip-l1").value, 10) || 0);
+  const l2 = Math.max(0, parseInt(document.getElementById("ip-l2").value, 10) || 0);
+  const p1Next = document.getElementById("ip-srv").value === "1";
+  const p1SetS = document.getElementById("ip-setsrv").value === "1";
+  const avg1 = parseFloat(document.getElementById("ip-avg1").value);
+  const avg2 = parseFloat(document.getElementById("ip-avg2").value);
+  const legsDone = Math.max(0, parseInt(document.getElementById("ip-legs").value, 10) || 0);
+
+  let eta = par.eta_scale * (
+    par.b_avg * (p1.avg - p2.avg) + par.b_bt * (p1.bt - p2.bt) +
+    par.b_stage * (p1.stg - p2.stg) + par.b_cva * (p1.cva - p2.cva) +
+    par.b_maj * (p1.maj - p2.maj)
+  );
+  const etaPer3da = Math.max(0.08, par.b_avg + 0.10 * par.b_bt) * par.eta_scale;
+  let formNote = "Pre-match Model v6 baseline";
+  let liveW = 0;
+  if (!Number.isNaN(avg1) && !Number.isNaN(avg2) && legsDone > 0) {
+    liveW = legsDone / (legsDone + 14.0);
+    const liveDelta = (avg1 - avg2) - (p1.avg - p2.avg);
+    const shift = Math.max(-0.55, Math.min(0.55, liveW * par.eta_scale * par.b_avg * liveDelta));
+    eta += shift;
+    formNote = `Bayesian live 3DA shift (${(liveW*100).toFixed(0)}% wt, Δ=${liveDelta>=0?"+":""}${liveDelta.toFixed(1)} 3DA)`;
+  }
+  const baseSd = (fmtType === "sets") ? (par.set_sd * Math.pow(3 / firstTo, 0.175)) : par.leg_sd;
+  const remSd  = baseSd * Math.sqrt(Math.max(0.15, 1 - liveW));
+  const totSd  = Math.sqrt(remSd * remSd + Math.pow(par.ep_sc * etaPer3da, 2) * (p1.sd * p1.sd + p2.sd * p2.sd));
+
+  const pWin1 = probMatchLiveStateJS(eta, par.b0, totSd, fmtType, firstTo, tbDec, s1, s2, l1, l2, p1Next, p1SetS);
+  const pWin2 = 1 - pWin1;
+  document.getElementById("ip-lbl1").textContent = `${p1.name} Live Win %`;
+  document.getElementById("ip-lbl2").textContent = `${p2.name} Live Win %`;
+  document.getElementById("ip-p1-win").textContent = (pWin1 * 100).toFixed(1) + "%";
+  document.getElementById("ip-p2-win").textContent = (pWin2 * 100).toFixed(1) + "%";
+  document.getElementById("ip-p1-fair").textContent = `Fair Odds: ${pWin1 > 0.001 ? (1 / pWin1).toFixed(2) : ">999"}`;
+  document.getElementById("ip-p2-fair").textContent = `Fair Odds: ${pWin2 > 0.001 ? (1 / pWin2).toFixed(2) : ">999"}`;
+  document.getElementById("ip-holds").textContent = `${(plogis(par.b0 + eta)*100).toFixed(1)}% / ${(plogis(par.b0 - eta)*100).toFixed(1)}%`;
+  document.getElementById("ip-form-note").textContent = formNote;
+
+  // Optional Betfair Live Edge & Quarter-Kelly
+  const bf1 = parseFloat(document.getElementById("ip-bf1").value);
+  const bf2 = parseFloat(document.getElementById("ip-bf2").value);
+  const bank = Math.max(10, parseFloat(document.getElementById("ip-bank").value) || 1000);
+  const comm = 0.02;
+  let bestTxt = "PASS", bestSub = "Enter live BF Back odds to calculate edge";
+  const evalSide = (nm, pm, o) => {
+    if (Number.isNaN(o) || o <= 1.01) return null;
+    const bn = (o - 1) * (1 - comm);
+    const ev = 100 * (pm * bn - (1 - pm));
+    const edge = 100 * (pm - 1 / o);
+    const kf = Math.max(0, (pm * (bn + 1) - 1) / bn);
+    return { nm, o, edge, ev, stake: Math.min(0.05, 0.25 * kf) * bank };
+  };
+  const c1 = evalSide(p1.name, pWin1, bf1), c2 = evalSide(p2.name, pWin2, bf2);
+  const picks = [c1, c2].filter(Boolean).sort((a, b) => b.ev - a.ev);
+  if (picks.length) {
+    const top = picks[0];
+    if (top.ev > 0) {
+      bestTxt = `BACK ${top.nm} @ ${top.o.toFixed(2)}`;
+      bestSub = `Edge +${top.edge.toFixed(1)}pp • Net EV +${top.ev.toFixed(1)}% • Q-Kelly ${fmtAud(top.stake, 2)}`;
+    } else {
+      bestTxt = "NO +EV";
+      bestSub = `Best edge: ${top.nm} ${top.edge >= 0 ? "+" : ""}${top.edge.toFixed(1)}pp (EV ${top.ev.toFixed(1)}%)`;
+    }
+  }
+  document.getElementById("ip-signal").textContent = bestTxt;
+  document.getElementById("ip-signal-sub").textContent = bestSub;
+}
+
 // Init
 populateRoiCuts();
 renderLive();
 renderEquityChart(state.curveMkt);
 renderRoi();
 renderCards();
+initInPlay();
 </script>
 </body>
 </html>'

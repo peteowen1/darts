@@ -158,7 +158,7 @@ def build_workbook(out_dir):
         "ITG_Rating", "Model_Prob", "Model_Fair", "BF_Back", "Back_Size",
         "BF_Lay", "Lay_Size", "BF_Fair_Prob", "Matched_AUD",
         "Best_Side", "Action_Odds", "Edge_pp", "Net_EV_Pct",
-        "Kelly_Stake_AUD", "Flags"
+        "Kelly_Stake_AUD", "Flags", "Shrunk_Prob", "Shrunk_Edge_pp"
     ]
     hdr_row = 4
     for ci, h in enumerate(headers_live, start=1):
@@ -206,13 +206,18 @@ def build_workbook(out_dir):
         f_k_back = f"IFERROR(MIN($H$2,$F$2*MAX(0,(H{idx}*((J{idx}-1)*(1-$D$2)+1)-1)/((J{idx}-1)*(1-$D$2))))*$B$2,0)"
         f_k_lay  = f"IFERROR(MIN($H$2,$F$2*MAX(0,((1-H{idx})*(1-$D$2)-H{idx}*(L{idx}-1))/(1-$D$2)))*$B$2,0)"
         ws1.cell(row=idx, column=20, value=f'=IF(P{idx}="BACK",{f_k_back},IF(P{idx}="LAY",{f_k_lay},0))')
-        # Col U (21): Flags
+        # Col U (21): Flags, Col V (22): Shrunk_Prob, Col W (23): Shrunk_Edge_pp
         ws1.cell(row=idx, column=21, value="" if pd.isna(r.flags) else str(r.flags))
+        sp_val = getattr(r, "shrunk_prob", None)
+        se_val = getattr(r, "shrunk_edge_pp", None)
+        ws1.cell(row=idx, column=22, value=None if (sp_val is None or pd.isna(sp_val)) else float(sp_val))
+        ws1.cell(row=idx, column=23, value=None if (se_val is None or pd.isna(se_val)) else float(se_val))
 
         fmts = {
             7: "0.0", 8: "0.0%", 9: "0.00", 10: "0.00", 11: "$#,##0",
             12: "0.00", 13: "$#,##0", 14: "0.0%", 15: "$#,##0",
-            17: "0.00", 18: "+0.0;-0.0;0.0", 19: "+0.0%;-0.0%;0.0%", 20: "$#,##0.00"
+            17: "0.00", 18: "+0.0;-0.0;0.0", 19: "+0.0%;-0.0%;0.0%", 20: "$#,##0.00",
+            22: "0.0%", 23: "+0.0;-0.0;0.0"
         }
         for ci in range(1, len(headers_live) + 1):
             cell = ws1.cell(row=idx, column=ci)
@@ -229,7 +234,7 @@ def build_workbook(out_dir):
                 cell.alignment = Alignment(horizontal="left", vertical="center")
 
     last_r1 = hdr_row + len(live_df)
-    ws1.auto_filter.ref = f"A{hdr_row}:U{last_r1}"
+    ws1.auto_filter.ref = f"A{hdr_row}:W{last_r1}"
     ws1.freeze_panes = f"E{hdr_row + 1}"
 
     # Conditional formatting on Best_Side, Edge_pp, Net_EV_Pct
@@ -309,7 +314,8 @@ def build_workbook(out_dir):
         "P1_BF_Back": "0.00", "P2_BF_Back": "0.00", "Best_MO_Edge_pp": "+0.0;-0.0;0.0",
         "P1_M15_Fair": "0.00", "P2_P15_Fair": "0.00", "Over35_Fair": "0.00", "Decider_Fair": "0.00",
         "Exp_180s": "0.00", "M180_P1_Fair": "0.00", "M180_P2_Fair": "0.00", "M180_Tie_Fair": "0.00",
-        "CO170_Fair": "0.0", "Title_Lev_pp": "0.00"
+        "Tot180_O45_Fair": "0.00", "Tot180_O55_Fair": "0.00", "Tot180_O65_Fair": "0.00",
+        "HCO_O1205_Fair": "0.00", "CO170_Fair": "0.0", "Title_Lev_pp": "0.00"
     }
     write_df_to_sheet(ws3, r1_df, start_row=3, num_formats=r1_fmts)
     last_r3 = 3 + len(r1_df)
