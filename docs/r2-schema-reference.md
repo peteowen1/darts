@@ -25,6 +25,10 @@ Active PDC/WC/Tour players ranked by `itg_rank` (all `90,827` matches used in tr
 | `hold_rate_eb`, `break_rate_eb`, `stage_delta`, `major_exp` | double | Empirical-Bayes hold/break rates, TV stage delta, `log1p(n_major_matches)` |
 | `n_matches`, `n_matches_365`, `n_pro_matches`, `pbp_matches` | int32 | Match counts & PBP coverage |
 | `oom_rank`, `prize_money_k` | int32 / double | Live PDC Order of Merit rank & prize money (£k) |
+| `archetype`, `style_tag` | string | Darts DNA quadrant archetype (e.g. `"Elite All-Rounder"`, `"Power Bomber"`) & 3-axis style tag |
+| `z_scoring`, `z_finishing`, `z_volatility` | double | Pro-pool standardized DNA z-scores for Power Scoring, Clinical Finishing, and Volatility |
+| `n_setups`, `pct_prime_2dart`, `pct_bogey_given_enter`, `pct_fav_double` | int32 / double | `171–250` setup-zone efficiency (`<=100` 2-dart leave %, bogey leave % on entry, favourite-double leave %) |
+| `top_comps` | string | Top-3 nearest-neighbor statistical comps separated by ` · ` (pre-computed via `enrich_ratings_dna()`) |
 
 ---
 
@@ -39,6 +43,7 @@ Active PDC/WC/Tour players ranked by `itg_rank` (all `90,827` matches used in tr
 | `odds_L64` .. `odds_Winner` | double | Decimal fair odds (`1 / p`) |
 | `r1_opp_rating`, `path_difficulty_qf`, `quarter_strength`, `half_strength` | double | Draw difficulty analytics (mean expected opponent rating to QF, quarter/half top-4 strength) |
 | `r1_title_leverage_pp` | double | Title-probability swing (`pp`) between winning vs losing Round 1 |
+| `rounds_won`, `is_eliminated` | int32 / bool | Live tournament lock state (`0..7` completed real-world wins & elimination flag) for automatic bracket locking on `world-championship.qmd` |
 
 ---
 

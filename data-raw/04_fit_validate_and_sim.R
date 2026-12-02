@@ -459,7 +459,8 @@ cli_alert_success(
 ratings_web <- ratings |>
   filter(player_key %in% draw$player_key | !is.na(oom_rank) | n_pro_matches >= 1L | n_matches >= 10L) |>
   arrange(desc(itg_rating)) |>
-  mutate(itg_rank = row_number())
+  mutate(itg_rank = row_number()) |>
+  enrich_ratings_dna(visits = visits_df, n_comps = 3L, min_matches_comps = 15L, min_setups = 50L)
 matches_web <- all_matches |>
   filter(year >= 2025L, tier != "regional" | p1_key %in% draw$player_key | p2_key %in% draw$player_key)
 

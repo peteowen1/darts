@@ -185,3 +185,104 @@ find_player_comps <- function(player, ratings, n = 5L, min_matches = 15L) {
   )
   out[, keep_cols, drop = FALSE]
 }
+
+#' Enrich a ratings table with pre-computed Darts DNA columns for web export
+#'
+#' Appends [classify_player_archetypes()] (`archetype`, `style_tag`, `z_scoring`,
+#' `z_finishing`, `z_volatility`), optional [compute_setup_metrics()] (`n_setups`,
+#' `pct_prime_2dart`, `pct_bogey_given_enter`, `pct_fav_double`), and fast
+#' vectorized nearest-neighbor `top_comps` strings (e.g. `"Player A · Player B · Player C"`).
+#'
+#' @param ratings Tibble from [estimate_player_ratings()].
+#' @param visits Optional raw visit-by-visit tibble for setup-zone metrics.
+#' @param n_comps Number of nearest comps to include in `top_comps` (default `3L`).
+#' @param min_matches_comps Minimum matches for candidate comps (default `15L`).
+#' @param min_setups Minimum setup-zone visits for [compute_setup_metrics()] (default `50L`).
+#' @return Enriched ratings tibble with Darts DNA columns appended.
+#' @export
+enrich_ratings_dna <- function(ratings,
+                               visits = NULL,
+                               n_comps = 3L,
+                               min_matches_comps = 15L,
+                               min_setups = 50L) {
+  r <- tibble::as_tibble(ratings)
+  if (nrow(r) == 0L) return(r)
+
+  # 1. Archetypes & z-scores
+  arch <- classify_player_archetypes(r) |>
+    dplyr::select(player_key, archetype, style_tag, z_scoring, z_finishing, z_volatility) |>
+    dplyr::distinct(player_key, .keep_all = TRUE)
+
+  drop_existing <- intersect(
+    c("archetype", "style_tag", "z_scoring", "z_finishing", "z_volatility",
+      "n_setups", "pct_prime_2dart", "pct_bogey_given_enter", "pct_fav_double",
+      "top_comps"),
+    names(r)
+  )
+  if (length(drop_existing) > 0L) r <- r[, setdiff(names(r), drop_existing), drop = FALSE]
+  r <- dplyr::left_join(r, arch, by = "player_key")
+
+  # 2. Optional 171-250 setup-zone metrics
+  if (!is.null(visits) && nrow(visits) > 0L) {
+    setup_tbl <- compute_setup_metrics(visits, min_setups = min_setups) |>
+      dplyr::select(player_key, n_setups, pct_prime_2dart, pct_bogey_given_enter, pct_fav_double) |>
+      dplyr::distinct(player_key, .keep_all = TRUE)
+    r <- dplyr::left_join(r, setup_tbl, by = "player_key")
+  } else {
+    r$n_setups <- NA_integer_
+    r$pct_prime_2dart <- NA_real_
+    r$pct_bogey_given_enter <- NA_real_
+    r$pct_fav_double <- NA_real_
+  }
+
+  # 3. Vectorized nearest-neighbor top_comps (matching find_player_comps weights)
+  feat_cols <- intersect(
+    c("avg_skill", "scoring_skill", "finishing_cva", "rate_180", "rate_140_plus", "vol_sd_3da", "hold_rate_eb"),
+    names(r)
+  )
+  w_map <- c(
+    avg_skill = 1.2, scoring_skill = 1.2, finishing_cva = 1.4,
+    rate_180 = 1.1, rate_140_plus = 0.8, vol_sd_3da = 1.0, hold_rate_eb = 0.8
+  )[feat_cols]
+
+  cand_idx <- which(dplyr::coalesce(r$n_matches, 0L) >= as.integer(min_matches_comps))
+  if (length(cand_idx) < (as.integer(n_comps) + 1L) || length(feat_cols) == 0L) {
+    r$top_comps <- NA_character_
+    return(r)
+  }
+
+  mat_all <- matrix(0, nrow = nrow(r), ncol = length(feat_cols))
+  for (j in seq_along(feat_cols)) {
+    v <- as.numeric(r[[feat_cols[j]]])
+    v_c <- v[cand_idx]
+    mu <- mean(v_c, na.rm = TRUE)
+    sdv <- stats::sd(v_c, na.rm = TRUE)
+    if (is.na(mu)) mu <- 0
+    if (is.na(sdv) || sdv < 1e-6) sdv <- 1
+    mat_all[, j] <- sqrt(w_map[j]) * ((dplyr::coalesce(v, mu) - mu) / sdv)
+  }
+
+  mat_cand <- mat_all[cand_idx, , drop = FALSE]
+  cand_keys <- r$player_key[cand_idx]
+  cand_names <- r$player_name[cand_idx]
+  cand_norm2 <- rowSums(mat_cand^2)
+  all_norm2 <- rowSums(mat_all^2)
+  # Squared Euclidean distance matrix: nrow(r) x length(cand_idx)
+  d2_mat <- outer(all_norm2, cand_norm2, "+") - 2 * (mat_all %*% t(mat_cand))
+
+  n_c <- as.integer(n_comps)
+  top_comps <- rep(NA_character_, nrow(r))
+  has_obs <- dplyr::coalesce(r$n_matches, 0L) >= 3L
+  for (i in which(has_obs)) {
+    d2 <- d2_mat[i, ]
+    self_pos <- match(r$player_key[i], cand_keys)
+    if (!is.na(self_pos)) d2[self_pos] <- Inf
+    ord <- order(d2)[seq_len(min(n_c, length(d2)))]
+    ord <- ord[is.finite(d2[ord])]
+    if (length(ord) > 0L) {
+      top_comps[i] <- paste(cand_names[ord], collapse = " \u00b7 ")
+    }
+  }
+  r$top_comps <- top_comps
+  r
+}
