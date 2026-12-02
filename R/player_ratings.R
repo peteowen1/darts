@@ -285,13 +285,17 @@ compute_darts_elo <- function(matches,
 #' @param as_of_date Reference date for exponential time decay.
 #' @param half_life_days Exponential decay half-life in days (default `150`).
 #' @param leg_model Optional `"darts_leg_model"` from [fit_leg_model()].
+#' @param include_elo Logical; if `TRUE` (default), computes chronological dynamic
+#'   Elo alongside Ridge Bradley-Terry. Set to `FALSE` inside expanding-window
+#'   backtests for a ~5-10x speedup (Model v6 uses `bt_theta`, not `elo`).
 #' @return A tibble with one row per player.
 #' @export
 estimate_player_ratings <- function(matches,
                                     match_pbp = NULL,
                                     as_of_date = NULL,
                                     half_life_days = DARTS_DEFAULTS$half_life_days,
-                                    leg_model = NULL) {
+                                    leg_model = NULL,
+                                    include_elo = TRUE) {
   if (is.null(as_of_date)) {
     as_of_date <- max(matches$match_date, na.rm = TRUE)
   }
@@ -300,9 +304,13 @@ estimate_player_ratings <- function(matches,
   df <- matches |>
     dplyr::filter(!is.na(match_date), match_date <= as_of_date)
 
-  # 1. Global time-decayed Ridge Bradley-Terry + dynamic Elo
+  # 1. Global time-decayed Ridge Bradley-Terry + optional dynamic Elo
   bt_tbl  <- compute_darts_bt(df, as_of_date = as_of_date, half_life_days = max(150, half_life_days))
-  elo_tbl <- compute_darts_elo(df, as_of_date = as_of_date)$ratings
+  elo_tbl <- if (isTRUE(include_elo)) {
+    compute_darts_elo(df, as_of_date = as_of_date)$ratings
+  } else {
+    NULL
+  }
 
   # 2. Long player-match table for DIDO-adjusted 3DA & connectivity
   stage_w <- DARTS_DEFAULTS$tier_stage_weight
@@ -443,8 +451,19 @@ estimate_player_ratings <- function(matches,
   avg_summary[, stage_delta := pmax(-3, pmin(3, stage_delta))]
 
   ratings <- tibble::as_tibble(avg_summary) |>
-    dplyr::left_join(bt_tbl |> dplyr::select(player_key, bt_theta), by = "player_key") |>
-    dplyr::left_join(elo_tbl |> dplyr::select(player_key, elo, elo_matches, last_match_date), by = "player_key")
+    dplyr::left_join(bt_tbl |> dplyr::select(player_key, bt_theta), by = "player_key")
+  if (!is.null(elo_tbl)) {
+    ratings <- ratings |>
+      dplyr::left_join(elo_tbl |> dplyr::select(player_key, elo, elo_matches, last_match_date), by = "player_key")
+  } else {
+    last_dt <- dt[, .(last_match_date = max(match_date, na.rm = TRUE)), by = player_key]
+    ratings <- ratings |>
+      dplyr::left_join(tibble::as_tibble(last_dt), by = "player_key") |>
+      dplyr::mutate(
+        elo = 1500 + 250 * dplyr::coalesce(bt_theta, 0),
+        elo_matches = n_matches
+      )
+  }
 
   # 3. Visit-by-visit PBP skills
   if (!is.null(match_pbp) && nrow(match_pbp) > 0L) {

@@ -174,6 +174,10 @@ fit_visit_profiles <- function(visits,
 #' @param p1_starts Logical scalar or length-`n_legs` logical vector (`TRUE` if
 #'   Player 1 throws first).
 #' @param n_legs Number of legs to simulate (default `2000L`).
+#' @param double_in Logical; if `TRUE`, enforces World Grand Prix Double-In
+#'   Double-Out opening double physics (default `FALSE`).
+#' @param p_double_in Baseline per-dart probability of hitting the opening double
+#'   when `double_in = TRUE` (default `0.48`, shifted by player `co_logit_shift`).
 #' @return A list of length-`n_legs` vectors: `p1_won`, `winner_darts`,
 #'   `p1_180s`, `p2_180s`, `p1_140p`, `p2_140p`, `checkout_score`,
 #'   `is_nine_darter`, `p1_pts`, `p1_darts`, `p2_pts`, `p2_darts`.
@@ -182,7 +186,9 @@ sim_legs_visits <- function(p1_row,
                             p2_row,
                             visit_model,
                             p1_starts = TRUE,
-                            n_legs = 2000L) {
+                            n_legs = 2000L,
+                            double_in = FALSE,
+                            p_double_in = 0.48) {
   n_legs <- as.integer(n_legs)
   if (length(p1_starts) == 1L) p1_starts <- rep(p1_starts, n_legs)
 
@@ -274,6 +280,22 @@ sim_legs_visits <- function(p1_row,
 
   rem1 <- rep(501L, n_legs)
   rem2 <- rep(501L, n_legs)
+  in1  <- rep(!isTRUE(double_in), n_legs)
+  in2  <- rep(!isTRUE(double_in), n_legs)
+  p_di1 <- stats::plogis(stats::qlogis(p_double_in) + 0.35 * p1_row$co_logit_shift[1])
+  p_di2 <- stats::plogis(stats::qlogis(p_double_in) + 0.35 * p2_row$co_logit_shift[1])
+
+  step_double_in <- function(k, cdf, p_di) {
+    u1 <- stats::runif(k) < p_di
+    u2 <- !u1 & (stats::runif(k) < p_di)
+    u3 <- !u1 & !u2 & (stats::runif(k) < p_di)
+    raw_sc <- sample_scoring_vec(cdf, k)
+    sc <- ifelse(u1, pmin(160L, 36L + as.integer(round(0.67 * raw_sc))),
+                 ifelse(u2, pmin(100L, 36L + as.integer(round(0.33 * raw_sc))),
+                        ifelse(u3, 36L, 0L)))
+    list(scored = sc, opened = (u1 | u2 | u3))
+  }
+
   darts1 <- integer(n_legs)
   darts2 <- integer(n_legs)
   n180_1 <- integer(n_legs)
@@ -298,30 +320,54 @@ sim_legs_visits <- function(p1_row,
     done_mask <- logical(length(active))
 
     if (length(idx1) > 0L) {
-      res1 <- step_player(rem1[idx1], p1_cdf, co_p1)
-      rem1[idx1] <- rem1[idx1] - res1$scored
-      darts1[idx1] <- darts1[idx1] + res1$darts
-      n180_1[idx1] <- n180_1[idx1] + as.integer(res1$scored == 180L)
-      n140_1[idx1] <- n140_1[idx1] + as.integer(res1$scored >= 140L)
-      if (any(res1$finished)) {
-        w <- idx1[res1$finished]
-        p1_won[w] <- TRUE
-        co_score[w] <- res1$scored[res1$finished]
-        done_mask[is_p1][res1$finished] <- TRUE
+      need_di1 <- !in1[idx1]
+      if (any(need_di1)) {
+        i_di <- idx1[need_di1]
+        di_res <- step_double_in(length(i_di), p1_cdf, p_di1)
+        rem1[i_di] <- rem1[i_di] - di_res$scored
+        darts1[i_di] <- darts1[i_di] + 3L
+        in1[i_di] <- di_res$opened
+        n140_1[i_di] <- n140_1[i_di] + as.integer(di_res$scored >= 140L)
+      }
+      idx1_in <- idx1[!need_di1]
+      if (length(idx1_in) > 0L) {
+        res1 <- step_player(rem1[idx1_in], p1_cdf, co_p1)
+        rem1[idx1_in] <- rem1[idx1_in] - res1$scored
+        darts1[idx1_in] <- darts1[idx1_in] + res1$darts
+        n180_1[idx1_in] <- n180_1[idx1_in] + as.integer(res1$scored == 180L)
+        n140_1[idx1_in] <- n140_1[idx1_in] + as.integer(res1$scored >= 140L)
+        if (any(res1$finished)) {
+          w <- idx1_in[res1$finished]
+          p1_won[w] <- TRUE
+          co_score[w] <- res1$scored[res1$finished]
+          done_mask[match(w, active)] <- TRUE
+        }
       }
     }
 
     if (length(idx2) > 0L) {
-      res2 <- step_player(rem2[idx2], p2_cdf, co_p2)
-      rem2[idx2] <- rem2[idx2] - res2$scored
-      darts2[idx2] <- darts2[idx2] + res2$darts
-      n180_2[idx2] <- n180_2[idx2] + as.integer(res2$scored == 180L)
-      n140_2[idx2] <- n140_2[idx2] + as.integer(res2$scored >= 140L)
-      if (any(res2$finished)) {
-        w <- idx2[res2$finished]
-        p1_won[w] <- FALSE
-        co_score[w] <- res2$scored[res2$finished]
-        done_mask[!is_p1][res2$finished] <- TRUE
+      need_di2 <- !in2[idx2]
+      if (any(need_di2)) {
+        i_di <- idx2[need_di2]
+        di_res <- step_double_in(length(i_di), p2_cdf, p_di2)
+        rem2[i_di] <- rem2[i_di] - di_res$scored
+        darts2[i_di] <- darts2[i_di] + 3L
+        in2[i_di] <- di_res$opened
+        n140_2[i_di] <- n140_2[i_di] + as.integer(di_res$scored >= 140L)
+      }
+      idx2_in <- idx2[!need_di2]
+      if (length(idx2_in) > 0L) {
+        res2 <- step_player(rem2[idx2_in], p2_cdf, co_p2)
+        rem2[idx2_in] <- rem2[idx2_in] - res2$scored
+        darts2[idx2_in] <- darts2[idx2_in] + res2$darts
+        n180_2[idx2_in] <- n180_2[idx2_in] + as.integer(res2$scored == 180L)
+        n140_2[idx2_in] <- n140_2[idx2_in] + as.integer(res2$scored >= 140L)
+        if (any(res2$finished)) {
+          w <- idx2_in[res2$finished]
+          p1_won[w] <- FALSE
+          co_score[w] <- res2$scored[res2$finished]
+          done_mask[match(w, active)] <- TRUE
+        }
       }
     }
 
@@ -369,6 +415,8 @@ sim_legs_visits <- function(p1_row,
 #'   `0.235`, empirically estimated from 1M+ DartConnect visits).
 #' @param tv_180_lift TV-stage 180s rate multiplier relative to floor PBP
 #'   baseline (default `1.08`).
+#' @param double_in Logical; if `TRUE`, simulates World Grand Prix Double-In
+#'   Double-Out legs (default `FALSE`).
 #' @return A list with `summary` (1-row tibble of match metrics/props),
 #'   `scorelines` (tibble of exact set scoreline probabilities), and `sims`.
 #' @export
@@ -382,7 +430,8 @@ sim_match_visits <- function(player1,
                              n_sims = 2000L,
                              seed = 2027L,
                              sigma_180 = 0.235,
-                             tv_180_lift = 1.08) {
+                             tv_180_lift = 1.08,
+                             double_in = FALSE) {
   set.seed(seed)
   k1 <- make_player_key(normalize_player_name(player1))
   k2 <- make_player_key(normalize_player_name(player2))
@@ -395,8 +444,8 @@ sim_match_visits <- function(player1,
 
   # Pre-simulate a large pool of legs (p1 starts vs p2 starts) for ultra-fast sampling!
   pool_n <- max(4000L, as.integer(n_sims * 2L))
-  pool_h1 <- sim_legs_visits(r1, r2, visit_model, p1_starts = TRUE, n_legs = pool_n)
-  pool_h2 <- sim_legs_visits(r1, r2, visit_model, p1_starts = FALSE, n_legs = pool_n)
+  pool_h1 <- sim_legs_visits(r1, r2, visit_model, p1_starts = TRUE, n_legs = pool_n, double_in = double_in)
+  pool_h2 <- sim_legs_visits(r1, r2, visit_model, p1_starts = FALSE, n_legs = pool_n, double_in = double_in)
 
   p_h1_emp <- mean(pool_h1$p1_won)
   p_h2_emp <- 1 - mean(pool_h2$p1_won)

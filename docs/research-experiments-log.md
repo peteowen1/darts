@@ -1,0 +1,44 @@
+# Research & Modeling Experiments Log (`darts`)
+
+A structured scientific ledger of every modeling hypothesis tested during **Model v4 → v6** development — recording exact strictly out-of-sample (OOS) evidence, sample sizes, and whether each idea was **SHIPPED** or **REJECTED** so future work never re-tests dead ends.
+
+---
+
+## Shipped Improvements (Empirically Validated)
+
+| # | Feature / Upgrade | Validation Sample | OOS Result / Effect Size | Verdict |
+|---|---|---|---|---|
+| 1 | **Matrix-Free Jacobi-PCG Ridge Bradley-Terry** (`compute_darts_bt()`) | `15,001` players / `90,827` matches | `146.9s → 0.89s` (**165× faster**), `1e-9` precision | `SHIPPED` |
+| 2 | **Opponent- & Tier-Adjusted 3DA** (`avg_skill` Pass 2) | `90,827` matches | Removes `+1.55` pts / `+10` opp 3DA double-truncation bias ($t = +20.86$) and `+0.50` pts PC floor offset ($t = +4.80$); cuts market-residual $R^2$ from `0.207 → 0.012` | `SHIPPED` |
+| 3 | **Two-Horizon Time Decay** (`50%` 30d + `50%` 150d) | `2024–2026` OOS (`n = 1,263`) | Improves calibration & responsiveness over single 180d kernel without overreacting to 1-day noise | `SHIPPED` |
+| 4 | **Pure-PDC TV-Stage Temperature (`eta_scale = 0.92`)** | OOS TV Majors + Euro Tour | Eliminates floor-to-TV sharpness bias; brings Full-Data `2024–2026` LL to `0.606` vs Betfair `0.607` (`ΔLL = −0.0003`) | `SHIPPED` |
+| 5 | **Match-Level 180s Overdispersion (`sigma_180 = 0.235`) + `1.08×` TV Lift** | `763` Betfair `MOST_180S` (`≥100` visits) | Matches empirical 180s variance (`Var/Mean > 1`), raises 3-way `MOST_180S` correlation to `r = 0.869`, `+6.4%` uncapped ROI | `SHIPPED` |
+| 6 | **Within-Tournament Live 3DA Momentum (`0.22 * n/(n+1)`, cap `±2.5`)** | `2,497` TV Major next-round matches + `1,086` Betfair TV Majors | Next-round 3DA $t = +17.52$ ($p = 6.7\times 10^{-65}$); win signal $p = 0.0006$; TV Major Betfair **`ΔLL = −0.0043`** (`r = 0.970`, `MAE = 4.03 pp`) | `SHIPPED` |
+| 7 | **Long-Format Variance Dampening `(3 / first_to_sets)^0.175`** | `205` WC `2024–2026` Betfair lines (`67` `FT4+`) | Improves `BO7–BO13` LL `0.530 → 0.528` (vs Betfair `0.538`); aligns `wc_pairwise_matrix()` with `simulate_wc_bracket()` | `SHIPPED` |
+| 8 | **Live Wikipedia Bracket 3DA Extraction (`|avg=...|`)** | `126` 2026 WC matches | `126/126` live averages parsed cleanly (mean `91.98`), activating within-tournament momentum automatically during WC 2027 | `SHIPPED` |
+| 9 | **Skill-Conditioned EB Priors for Sparse PBP** | `15,022` PBP matches (`1.37M` visits) | Eliminates flat-prior bias on low-visit players; R1 Exact-vs-Visit correlation `r = 0.9791` | `SHIPPED` |
+| 10 | **Match-to-Match 3DA Volatility (`vol_sd_3da`)** | Split-half PBP reliability | Persistent player trait (`r = 0.374`): separates Metronomes (Noppert `SD = 5.01`) from Bombers (Chisnall `6.82`, Anderson `6.78`) | `SHIPPED` |
+| 11 | **Optional `include_elo = FALSE` for Expanding-Window Backtests** | `90,827` matches | Removes redundant pure-R Elo loop from 120-window backtests (5–10× faster with `0.000000` difference in `itg_rating`) | `SHIPPED` |
+
+---
+
+## Tested & Rejected Hypotheses (Do Not Re-Add Without New Evidence)
+
+| # | Hypothesis Tested | Evidence / Sample | Why Rejected | Verdict |
+|---|---|---|---|---|
+| 1 | **Deciding-Leg "Clutch" Factor** | `95,573` PBP legs (`115` pros with `≥16` deciders) | Overall leg win rate persists at `r = 0.809`, but close-leg delta is `r = 0.105` and deciding-leg delta is **`r = 0.063`** (pure noise). Real finishing skill is already captured unconditionally by `finishing_cva` (`r = 0.692`). | `REJECTED` |
+| 2 | **Leg-to-Leg In-Match "Hot Hand"** | `95,573` PBP legs (Lags 1–8 within match) | Autocorrelation flat across Lags 1–8 (`r ≈ +0.022`) — form operates at the *match/tournament* level (`match_form_sd`), not individual leg streaks. | `REJECTED` |
+| 3 | **First-9 Average Excess (`b_f9`) on Top of Model v6** | `2024–2026` Betfair OOS (`scratch/05_f9_and_eurotour_momentum_oos.R`) | Collinear with Opp-Adjusted `avg_skill` + `finishing_cva`; zero OOS LogLoss improvement and slight variance inflation. | `REJECTED` |
+| 4 | **Linear `scoring_skill` Additive Term in Leg GLM** | `2024–2026` Betfair OOS (`scratch/02_v6_ablation_oos.R`) | Redundant once `avg_skill` + `bt_theta` + `finishing_cva` are in the model; worsened OOS LogLoss. | `REJECTED` |
+| 5 | **Standalone Uncapped Longshot Kelly on `CORRECT_SCORE`** | `267` WC/WGP `CORRECT_SCORE` markets (`2021–2026`) | Headline `+203%` at `>2pp` was driven by one `950.0` hit (`Chisnall 5-0 MvG`); Odds-Capped (`≤ 8.0`) ROI is **`−2.3%` (`>2pp`) to `−21.1%` (`>4pp`)**. Use `CORRECT_SCORE` as a blend/fair-odds reference, not a core standalone Kelly market. | `REJECTED` |
+
+---
+
+## Known Open Findings & Future Research Queue
+
+1. **European Tour Sunday Finals-Day Gap (`n = 163`, `ΔLL = +0.0171`)**:
+   `162/163` matched Betfair Euro Tour markets are Sunday `Last 16 → Final` matches where Betfair has already priced Friday/Saturday same-weekend form. Applying same-weekend live momentum (`w = 0.22`) closes this gap — ensure any future live Euro Tour betting script ingests Fri/Sat DartConnect results before Sunday morning.
+2. **Historical WC Outright Futures Calibration**:
+   Local historic `.bz2` files cover match markets (`MATCH_ODDS` + props) only (`0` `OUTRIGHT_WINNER` files). Pulling 2021–2026 WC `OUTRIGHT_WINNER` historic files via Betfair API will let us backtest 50k bracket outright calibration directly.
+3. **Setup-Zone (`171–250`) Double-Leaving Efficiency**:
+   Implemented in `R/player_dna.R` (`compute_setup_metrics()`); test whether setup efficiency adds signal to `finishing_cva` or checkout props once evaluated across the full `1.37M`-visit archive.

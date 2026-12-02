@@ -155,7 +155,7 @@ for (i in seq_along(win_dates)) {
   sub <- joined |> filter(match_date >= d0, match_date < d1)
   if (nrow(sub) == 0L) next
 
-  rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = d0 - 1L, leg_model = leg_mod)
+  rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = d0 - 1L, leg_model = leg_mod, include_elo = FALSE)
 
   sub_r <- sub |>
     left_join(rat |> select(

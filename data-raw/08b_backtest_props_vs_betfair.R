@@ -142,7 +142,7 @@ for (wi in seq_along(win_180)) {
   sub <- m180_j |> filter(match_date >= d0, match_date < d1)
   if (nrow(sub) == 0L) next
 
-  rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = d0 - 1L, leg_model = leg_mod)
+  rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = d0 - 1L, leg_model = leg_mod, include_elo = FALSE)
   v_sub <- visits_dated |> filter(!is.na(match_date), match_date < d0)
   if (nrow(v_sub) < 5000L) next
   cc <- fit_checkout_curve(v_sub)
@@ -297,7 +297,7 @@ for (yr in sort(unique(cs_mkts$year))) {
   for (tr in sort(unique(cs_mkts$tournament[cs_mkts$year == yr]))) {
     sub <- cs_mkts |> filter(year == yr, tournament == tr)
     as_of <- min(sub$match_date) - 1L
-    rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = as_of, leg_model = leg_mod)
+    rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = as_of, leg_model = leg_mod, include_elo = FALSE)
 
     for (j in seq_len(nrow(sub))) {
       r <- sub[j, ]
