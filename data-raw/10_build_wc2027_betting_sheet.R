@@ -454,6 +454,44 @@ for (i in seq_len(nrow(bf_book))) {
         }
       }
     }
+
+  # --- CASE 6: CORRECT SCORE (Exact Set Scorelines e.g. "Player A 3-1") ---
+  } else if (mt == "CORRECT_SCORE" || grepl("correct score", mn)) {
+    category <- "Match Props"
+    ev_keys <- parse_ev(row$event)
+    if (!anyNA(ev_keys) && grepl("\\d+\\s*[-:]\\s*\\d+\\s*$", sel)) {
+      w_sc <- suppressWarnings(as.integer(sub("^.*?(\\d+)\\s*[-:]\\s*(\\d+)\\s*$", "\\1", sel)))
+      l_sc <- suppressWarnings(as.integer(sub("^.*?(\\d+)\\s*[-:]\\s*(\\d+)\\s*$", "\\2", sel)))
+      w_key <- make_player_key(normalize_player_name(trimws(sub("\\s*\\d+\\s*[-:]\\s*\\d+\\s*$", "", sel))))
+      if (!is.na(w_sc) && !is.na(l_sc) && (w_key == ev_keys[1] || w_key == ev_keys[2])) {
+        ft_s <- max(w_sc, l_sc)
+        s1_t <- if (w_key == ev_keys[1]) w_sc else l_sc
+        s2_t <- if (w_key == ev_keys[1]) l_sc else w_sc
+        r1 <- rat_df[rat_df$player_key == ev_keys[1], , drop = FALSE]
+        r2 <- rat_df[rat_df$player_key == ev_keys[2], , drop = FALSE]
+        eta <- eta_sc * (
+          leg_mod$b_avg * ((if (nrow(r1)) r1$avg_skill[1] else 83) - (if (nrow(r2)) r2$avg_skill[1] else 83)) +
+            leg_mod$b_bt * ((if (nrow(r1)) r1$bt_theta[1] else -0.35) - (if (nrow(r2)) r2$bt_theta[1] else -0.35)) +
+            0.015 * ((if (nrow(r1)) r1$stage_delta[1] else 0) - (if (nrow(r2)) r2$stage_delta[1] else 0)) +
+            0.60  * ((if (nrow(r1)) r1$finishing_cva[1] else 0) - (if (nrow(r2)) r2$finishing_cva[1] else 0)) +
+            0.010 * ((if (nrow(r1)) r1$major_exp[1] else 0) - (if (nrow(r2)) r2$major_exp[1] else 0))
+        )
+        fsd <- sqrt(leg_mod$match_form_sd_sets^2 + (ep_sc * eta_per_3da)^2 *
+                      ((if (nrow(r1)) r1$rating_sd[1] else 4.5)^2 + (if (nrow(r2)) r2$rating_sd[1] else 4.5)^2))
+        # Seed deterministically by market_id so all scorelines of the same match share one consistent distribution
+        set.seed(sum(utf8ToInt(row$market_id)))
+        sh <- rnorm(4000L, 0, fsd)
+        sim_s <- sim_match_sets_vec(plogis(leg_mod$b0 + eta + sh), plogis(leg_mod$b0 - eta - sh),
+                                    first_to_sets = ft_s, first_to_legs = 3L,
+                                    p_bull_1 = pmin(0.60, pmax(0.40, plogis(0.22 * (eta + sh)))),
+                                    tiebreak_deciding_set = (ft_s >= 4L), return_scores = TRUE)
+        mod_p <- (sum(sim_s$sets_1 == s1_t & sim_s$sets_2 == s2_t) + 0.5) / (4000 + 0.5 * 2 * ft_s)
+        h1 <- sim_lut[sim_lut$player_key == ev_keys[1], , drop = FALSE]
+        h2 <- sim_lut[sim_lut$player_key == ev_keys[2], , drop = FALSE]
+        if (nrow(h1) >= 1L) { qtr <- h1$quarter[1]; n_m <- h1$n_matches[1]; unseen <- isTRUE(h1$is_unseen[1]) }
+        if (nrow(h2) >= 1L) { opp_n_m <- h2$n_matches[1]; opp_unseen <- isTRUE(h2$is_unseen[1]) }
+      }
+    }
   }
 
   # Compute default 2% commission Exchange Back & Lay metrics
