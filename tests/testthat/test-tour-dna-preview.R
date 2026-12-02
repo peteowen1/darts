@@ -95,4 +95,51 @@ test_that("Darts DNA setup metrics, archetypes, comps, preview SVG & include_elo
   svg <- generate_match_preview_svg("Pro 01", "Pro 10", rat, file = tmp_svg)
   expect_true(file.exists(tmp_svg))
   expect_true(grepl("^<svg", svg) && grepl("</svg>$", trimws(svg)))
+
+  # enrich_ratings_dna appends archetypes, setup metrics, and vectorized top_comps
+  enr <- enrich_ratings_dna(rat, visits = NULL, n_comps = 3L, min_matches_comps = 10L)
+  expect_equal(nrow(enr), 15L)
+  expect_true(all(c("archetype", "style_tag", "z_scoring", "z_finishing",
+                    "z_volatility", "pct_prime_2dart", "top_comps") %in% names(enr)))
+  expect_true(all(nzchar(enr$top_comps)))
+  expect_false(grepl("Pro 01", enr$top_comps[1]))
+})
+
+test_that("simulate_wc_bracket tracks rounds_won and is_eliminated on locked matches", {
+  draw <- tibble::tibble(
+    slot = 1:128,
+    quarter = rep(1:4, each = 32L),
+    section = rep(1:8, each = 16L),
+    r1_match = rep(1:64, each = 2L),
+    seed = ifelse(seq_len(128L) <= 32L, seq_len(128L), NA_integer_),
+    player_name = sprintf("Player %03d", 1:128),
+    player_key = sprintf("player %03d", 1:128)
+  )
+  rat <- tibble::tibble(
+    player_key = draw$player_key,
+    itg_rating = seq(100, 80, length.out = 128L),
+    rating_sd = rep(1.5, 128L),
+    bt_theta = seq(1.5, -1.5, length.out = 128L),
+    elo = seq(1700, 1300, length.out = 128L),
+    avg_skill = seq(100, 80, length.out = 128L),
+    scoring_skill = seq(104, 84, length.out = 128L),
+    finishing_cva = rep(0, 128L),
+    stage_delta = rep(0, 128L),
+    major_exp = rep(1, 128L),
+    n_matches = rep(30L, 128L),
+    eff_legs_total = rep(100, 128L)
+  )
+  locked <- tibble::tibble(
+    round = 1L, match_num = 1L,
+    p1_key = "player 001", p2_key = "player 002",
+    winner_key = "player 002"
+  )
+  sim <- simulate_wc_bracket(draw, rat, n_sims = 200L, completed_results = locked, seed = 42L)
+  s <- sim$summary
+  expect_true(all(c("rounds_won", "is_eliminated") %in% names(s)))
+  expect_equal(s$rounds_won[s$player_key == "player 002"], 1L)
+  expect_equal(s$rounds_won[s$player_key == "player 001"], 0L)
+  expect_true(s$is_eliminated[s$player_key == "player 001"])
+  expect_false(s$is_eliminated[s$player_key == "player 002"])
+  expect_equal(sum(s$rounds_won), 1L)
 })

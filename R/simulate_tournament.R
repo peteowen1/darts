@@ -128,11 +128,24 @@ simulate_wc_bracket <- function(draw,
   colnames(reach_counts) <- c("L64", "L32", "L16", "QF", "SF", "Final", "Winner")
 
   locked_map <- list()
+  rounds_won <- integer(128L)
+  is_eliminated <- rep(FALSE, 128L)
   if (!is.null(completed_results) && nrow(completed_results) > 0L) {
     for (ri in seq_len(nrow(completed_results))) {
-      key <- paste0(completed_results$round[ri], "_", completed_results$match_num[ri])
+      rd_i <- as.integer(completed_results$round[ri])
+      m_i <- as.integer(completed_results$match_num[ri])
+      key <- paste0(rd_i, "_", m_i)
       w_idx <- match(completed_results$winner_key[ri], dr$player_key)
-      if (!is.na(w_idx)) locked_map[[key]] <- w_idx
+      if (!is.na(w_idx)) {
+        locked_map[[key]] <- w_idx
+        if (rd_i > rounds_won[w_idx]) rounds_won[w_idx] <- rd_i
+      }
+      if (all(c("p1_key", "p2_key") %in% names(completed_results)) && !is.na(w_idx)) {
+        p1_i <- match(completed_results$p1_key[ri], dr$player_key)
+        p2_i <- match(completed_results$p2_key[ri], dr$player_key)
+        loser_i <- if (!is.na(p1_i) && p1_i != w_idx) p1_i else if (!is.na(p2_i) && p2_i != w_idx) p2_i else NA_integer_
+        if (!is.na(loser_i)) is_eliminated[loser_i] <- TRUE
+      }
     }
   }
 
@@ -151,7 +164,12 @@ simulate_wc_bracket <- function(draw,
 
       lock_key <- paste0(rd, "_", m)
       if (!is.null(locked_map[[lock_key]])) {
-        w_idx <- rep(locked_map[[lock_key]], n_sims)
+        w_scalar <- locked_map[[lock_key]]
+        w_idx <- rep(w_scalar, n_sims)
+        if (p1_idx[1L] == p1_idx[n_sims] && p2_idx[1L] == p2_idx[n_sims]) {
+          loser_scalar <- if (w_scalar == p1_idx[1L]) p2_idx[1L] else if (w_scalar == p2_idx[1L]) p1_idx[1L] else NA_integer_
+          if (!is.na(loser_scalar)) is_eliminated[loser_scalar] <- TRUE
+        }
       } else {
         eta_diff <- eta_mat[cbind(p1_idx, col_idx)] - eta_mat[cbind(p2_idx, col_idx)]
         if (match_sd > 0) {
@@ -249,7 +267,9 @@ simulate_wc_bracket <- function(draw,
       path_difficulty_qf = round(path_diff_qf, 2),
       quarter_strength = round(q_str, 2),
       half_strength = round(h_str, 2),
-      r1_title_leverage_pp = round(r1_lev_pp, 3)
+      r1_title_leverage_pp = round(r1_lev_pp, 3),
+      rounds_won = rounds_won,
+      is_eliminated = is_eliminated
     )
 
   # Exact (match-form-integrated) Round 1 matchup table (64 matches)
