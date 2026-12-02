@@ -1,6 +1,6 @@
 # In The Game (ITG) — Darts Blog & Research Ideas Registry
 
-A living editorial and quantitative research backlog powered by our **`94,046`-match**, **`95,573`-leg**, **`1,006,926`-visit** PDC/WDF dataset (and strictly local personal-use Betfair Exchange benchmarks — remember: **never** publish raw Betfair Historical Data; summarize only high-level model methodology or publicly observable odds).
+A living editorial and quantitative research backlog powered by our **`94,046`-match**, **`130,458`-leg**, **`1,367,245`-visit** PDC/WDF dataset (and strictly local personal-use Betfair Exchange benchmarks — remember: **never** publish raw Betfair Historical Data; summarize only high-level model methodology or publicly observable odds).
 
 **Status Legend**:
 - `READY` — Verified empirical numbers already in hand; ready to draft & chart for `inthegame.blog`.
@@ -27,6 +27,7 @@ A living editorial and quantitative research backlog powered by our **`94,046`-m
 | 12 | **Do Big-Stage Players Really Exist? Testing the "TV Stage Delta" Across 3,366 Major Matches** | `READY` | **YES (`r = +0.291`, `n = 77` pros)**! Consistent TV risers (**Littler `+4.38/+1.84`**, **Aspinall `+1.55/+2.52`**, **van Veen `+1.52/+1.44`**) vs floor droppers (**Searle `−2.01/−1.46`**, **Gilding `−1.76/−1.75`**) | Pre-WC / Premier League |
 | 13 | **The Real Hot-Hand in Darts: Within-Tournament Momentum vs. Leg-to-Leg Streaks** | `READY` | Within-tournament surge predicts next-round 3DA (`t = +17.52`, `p = 6.7e-65`) & wins (`p = 0.0006`!), while leg-to-leg correlation is flat (`r ≈ +0.022` across Lags 1–8) — proving whole-match/whole-week form! | During WC (R2–QF) |
 | 14 | **The 2026/27 Ally Pally Draw Audit: Quarter of Death, Dream Paths & R1 Title Leverage** | `READY` | **Q1** holds `42.0%` of title equity (`top4_itg = 97.0`) vs **Q3** (`13.3%`, `95.6`); **Gian van Veen (`88.9`)** & **MvG (`89.4`)** have the softest paths to QF while **Searle (`93.1`)**, **Rock (`92.2`)** & **Wade (`91.9`, vs Beau Greaves)** face the gauntlet | Dec 9–11 (WC Preview) |
+| 15 | **Why Longer Darts Matches Don't Guarantee the Favourite Wins (BO5 vs BO13 Physics)** | `READY` | Because players have correlated **match-day form swings** (`set_sd = 0.40`), Littler vs Humphries (`65.6%` vs `59.0%` leg hold) only rises from **`58.9%` (BO5)** → **`61.8%` (BO13)** — NOT the naive `73%` i.i.d. coin-flip math predicts! Validated on 205 WC matches (`FT4+` LL `0.528` w/ mild `(3/S)^0.175` dampening) | Mid-WC (R3–Final) |
 
 ---
 

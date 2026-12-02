@@ -37,8 +37,8 @@ wc_fetch_live_results <- function(year = 2027L) {
 parse_wc_live_wikitext <- function(wikitext) {
   empty_res <- tibble::tibble(
     round = integer(), match_num = integer(),
-    p1_name = character(), p1_key = character(),
-    p2_name = character(), p2_key = character(),
+    p1_name = character(), p1_key = character(), p1_avg = numeric(),
+    p2_name = character(), p2_key = character(), p2_avg = numeric(),
     score1 = integer(), score2 = integer(),
     winner_name = character(), winner_key = character()
   )
@@ -74,8 +74,19 @@ parse_wc_live_wikitext <- function(wikitext) {
       clean_s2 <- gsub("'''|''|\\s+", "", raw_s2)
       if (!grepl("^\\d{1,2}$", clean_s1) || !grepl("^\\d{1,2}$", clean_s2)) next
 
+      extract_avg <- function(raw_cell) {
+        # Handles {{#invoke:DartsRankings|PDCFlag|Player|avg=101.54}} and legacy ''101.54'' / (101.54)
+        m_a <- regmatches(raw_cell, regexec("avg\\s*=\\s*([0-9]{2,3}(?:\\.[0-9]+)?)", raw_cell, perl = TRUE))[[1]]
+        if (length(m_a) >= 2L) return(as.numeric(m_a[2]))
+        m_b <- regmatches(raw_cell, regexec("(?:''|\\()([0-9]{2,3}\\.[0-9]+)(?:''|\\))", raw_cell, perl = TRUE))[[1]]
+        if (length(m_b) >= 2L) return(as.numeric(m_b[2]))
+        NA_real_
+      }
+
       t1 <- extract_wikitext_player(raw_t1)
       t2 <- extract_wikitext_player(raw_t2)
+      a1 <- extract_avg(raw_t1)
+      a2 <- extract_avg(raw_t2)
       s1 <- as.integer(clean_s1)
       s2 <- as.integer(clean_s2)
 
@@ -85,8 +96,8 @@ parse_wc_live_wikitext <- function(wikitext) {
         rows[[length(rows) + 1L]] <<- tibble::tibble(
           round = as.integer(global_rd),
           match_num = as.integer(match_offset + m),
-          p1_name = t1, p1_key = make_player_key(t1),
-          p2_name = t2, p2_key = make_player_key(t2),
+          p1_name = t1, p1_key = make_player_key(t1), p1_avg = a1,
+          p2_name = t2, p2_key = make_player_key(t2), p2_avg = a2,
           score1 = s1, score2 = s2,
           winner_name = w_nm, winner_key = make_player_key(w_nm)
         )

@@ -60,4 +60,6 @@ test_that("parse_wc_live_wikitext parses unpadded Finals 8TeamBracket (QF/SF/Fin
   expect_equal(nrow(res), 3L)
   expect_equal(res$round, c(5L, 6L, 7L))
   expect_equal(res$winner_key, c("luke littler", "luke littler", "luke littler"))
+  expect_equal(res$p1_avg, c(100.04, 105.35, 106.00), tolerance = 1e-6)
+  expect_equal(res$p2_avg, c(96.75, 93.31, 99.00), tolerance = 1e-6)
 })
