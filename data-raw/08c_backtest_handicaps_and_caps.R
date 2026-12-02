@@ -204,7 +204,7 @@ for (wi in seq_along(win_hc)) {
   sub <- hc_j |> filter(match_date >= d0, match_date < d1)
   if (nrow(sub) == 0L) next
 
-  rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = d0 - 1L, leg_model = leg_mod)
+  rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = d0 - 1L, leg_model = leg_mod, include_elo = FALSE)
   sub_r <- sub |>
     left_join(rat |> select(k_lo = player_key, avg_lo = avg_skill, bt_lo = bt_theta,
                             cva_lo = finishing_cva, stg_lo = stage_delta, maj_lo = major_exp, sd_lo = rating_sd), by = "k_lo") |>

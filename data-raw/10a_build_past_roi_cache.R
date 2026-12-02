@@ -208,7 +208,7 @@ for (i in seq_along(win_dates)) {
   d1 <- if (i < length(win_dates)) win_dates[i + 1L] else d_max + 1L
   sub <- joined |> filter(match_date >= d0, match_date < d1)
   if (nrow(sub) == 0L) next
-  rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = d0 - 1L, leg_model = leg_mod)
+  rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = d0 - 1L, leg_model = leg_mod, include_elo = FALSE)
   sub_r <- sub |>
     left_join(rat |> select(
       k_lo = player_key, avg_lo = avg_skill, bt_lo = bt_theta, itg_lo = itg_rating,
@@ -476,7 +476,7 @@ for (wi in seq_along(win_hc)) {
   d1 <- if (wi < length(win_hc)) win_hc[wi + 1L] else max(hc_j$match_date) + 1L
   sub <- hc_j |> filter(match_date >= d0, match_date < d1)
   if (nrow(sub) == 0L) next
-  rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = d0 - 1L, leg_model = leg_mod)
+  rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = d0 - 1L, leg_model = leg_mod, include_elo = FALSE)
   sub_r <- sub |>
     left_join(rat |> select(k_lo = player_key, avg_lo = avg_skill, bt_lo = bt_theta,
                             cva_lo = finishing_cva, stg_lo = stage_delta, maj_lo = major_exp, sd_lo = rating_sd), by = "k_lo") |>
@@ -626,7 +626,7 @@ for (wi in seq_along(win_180)) {
   if (nrow(sub) == 0L) next
   v_sub <- visits_dated |> filter(!is.na(match_date), match_date < d0)
   if (nrow(v_sub) < 5000L) next
-  rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = d0 - 1L, leg_model = leg_mod)
+  rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = d0 - 1L, leg_model = leg_mod, include_elo = FALSE)
   cc  <- fit_checkout_curve(v_sub)
   vm  <- fit_visit_profiles(v_sub, rat, checkout_curve = cc)
   sub <- sub |> filter(k1 %in% vm$profiles$player_key, k2 %in% vm$profiles$player_key)
@@ -774,7 +774,7 @@ for (yr in sort(unique(cs_mkts$year))) {
   for (tr in sort(unique(cs_mkts$tournament[cs_mkts$year == yr]))) {
     sub <- cs_mkts |> filter(year == yr, tournament == tr)
     as_of <- min(sub$match_date) - 1L
-    rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = as_of, leg_model = leg_mod)
+    rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = as_of, leg_model = leg_mod, include_elo = FALSE)
     for (j in seq_len(nrow(sub))) {
       r <- sub[j, ]
       r1 <- rat[rat$player_key == r$k1, , drop = FALSE]

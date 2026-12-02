@@ -15,7 +15,8 @@ sim_match_visits(
   n_sims = 2000L,
   seed = 2027L,
   sigma_180 = 0.235,
-  tv_180_lift = 1.08
+  tv_180_lift = 1.08,
+  double_in = FALSE
 )
 }
 \arguments{
@@ -40,6 +41,9 @@ sim_match_visits(
 
 \item{tv_180_lift}{TV-stage 180s rate multiplier relative to floor PBP
 baseline (default \code{1.08}).}
+
+\item{double_in}{Logical; if \code{TRUE}, simulates World Grand Prix Double-In
+Double-Out legs (default \code{FALSE}).}
 }
 \value{
 A list with \code{summary} (1-row tibble of match metrics/props),

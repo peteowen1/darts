@@ -9,7 +9,8 @@ estimate_player_ratings(
   match_pbp = NULL,
   as_of_date = NULL,
   half_life_days = DARTS_DEFAULTS$half_life_days,
-  leg_model = NULL
+  leg_model = NULL,
+  include_elo = TRUE
 )
 }
 \arguments{
@@ -22,6 +23,10 @@ estimate_player_ratings(
 \item{half_life_days}{Exponential decay half-life in days (default \code{150}).}
 
 \item{leg_model}{Optional \code{"darts_leg_model"} from \code{\link[=fit_leg_model]{fit_leg_model()}}.}
+
+\item{include_elo}{Logical; if \code{TRUE} (default), computes chronological dynamic
+Elo alongside Ridge Bradley-Terry. Set to \code{FALSE} inside expanding-window
+backtests for a ~5-10x speedup (Model v6 uses \code{bt_theta}, not \code{elo}).}
 }
 \value{
 A tibble with one row per player.

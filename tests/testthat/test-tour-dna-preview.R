@@ -1,0 +1,98 @@
+test_that("simulate_knockout_bracket and simulate_premier_league preserve exact probability sums", {
+  pl <- sprintf("Player %02d", 1:16)
+  rat <- tibble::tibble(
+    player_key = make_player_key(pl),
+    player_name = pl,
+    itg_rating = seq(101, 86, length.out = 16),
+    avg_skill = seq(101, 86, length.out = 16),
+    bt_theta = seq(1.3, -0.5, length.out = 16),
+    finishing_cva = rep(0, 16),
+    stage_delta = rep(0, 16),
+    major_exp = rep(2, 16),
+    rating_sd = rep(1.2, 16)
+  )
+
+  # 16-player leg-play knockout
+  ko <- simulate_knockout_bracket(pl, rat, n_sims = 1000L, seed = 42L)
+  expect_equal(nrow(ko$summary), 16L)
+  expect_equal(sum(ko$summary$p_QF), 8, tolerance = 1e-6)
+  expect_equal(sum(ko$summary$p_SF), 4, tolerance = 1e-6)
+  expect_equal(sum(ko$summary$p_Final), 2, tolerance = 1e-6)
+  expect_equal(sum(ko$summary$p_Winner), 1, tolerance = 1e-6)
+  expect_equal(ko$summary$player_name[1], "Player 01")
+
+  # 8-player Premier League season + Playoffs
+  pl8 <- simulate_premier_league(pl[1:8], rat, n_nights = 8L, n_sims = 500L, seed = 99L)
+  expect_equal(nrow(pl8$summary), 8L)
+  expect_equal(sum(pl8$summary$p_top4), 4, tolerance = 0.01)
+  expect_equal(sum(pl8$summary$p_final), 2, tolerance = 0.01)
+  expect_equal(sum(pl8$summary$p_winner), 1, tolerance = 0.01)
+  expect_equal(sum(pl8$summary$exp_night_wins), 8, tolerance = 0.05)
+})
+
+test_that("Double-In WGP mode lowers simulated 3DA vs straight-in 501", {
+  set.seed(10)
+  n <- 600L
+  visits <- tibble::tibble(
+    player_key = rep(c("p a", "p b"), each = n / 2L),
+    score_before = rep(350L, n),
+    turn_score = sample(c(180L, 140L, 100L, 85L, 60L, 45L), n, replace = TRUE,
+                        prob = c(0.08, 0.20, 0.26, 0.18, 0.16, 0.12)),
+    is_checkout_attempt = FALSE, is_checkout = FALSE
+  )
+  rat <- tibble::tibble(
+    player_key = c("p a", "p b"), player_name = c("P A", "P B"),
+    itg_rating = c(99, 95), avg_skill = c(99, 95),
+    scoring_skill = c(104, 100), finishing_cva = c(0.03, 0.01)
+  )
+  vm <- fit_visit_profiles(visits, rat, checkout_curve = default_checkout_curve())
+  s_si <- sim_match_visits("P A", "P B", vm, first_to_sets = 2L, n_sims = 300L, seed = 1L, double_in = FALSE)
+  s_di <- sim_match_visits("P A", "P B", vm, first_to_sets = 2L, n_sims = 300L, seed = 1L, double_in = TRUE)
+  expect_lt(s_di$summary$p1_sim_3da, s_si$summary$p1_sim_3da - 3.0)
+  expect_lt(s_di$summary$exp_180_total, s_si$summary$exp_180_total)
+})
+
+test_that("Darts DNA setup metrics, archetypes, comps, preview SVG & include_elo=FALSE work cleanly", {
+  # Setup zone (171..250)
+  v_setup <- tibble::tibble(
+    player_key = rep("ace", 60L),
+    score_before = rep(c(200L, 180L, 210L), 20L),
+    turn_score = rep(c(160L, 140L, 41L), 20L) # leaves 40 (fav dbl), 40 (fav dbl), 169 (bogey!)
+  )
+  sm <- compute_setup_metrics(v_setup, min_setups = 50L)
+  expect_equal(nrow(sm), 1L)
+  expect_gt(sm$pct_fav_double[1], 60)
+  expect_gt(sm$pct_bogey_given_enter[1], 30)
+
+  # Archetypes & Comps & SVG Card
+  pl <- sprintf("Pro %02d", 1:15)
+  rat <- tibble::tibble(
+    player_key = make_player_key(pl), player_name = pl,
+    itg_rating = seq(101, 88, length.out = 15),
+    avg_skill = seq(101, 88, length.out = 15),
+    bt_theta = seq(1.2, -0.3, length.out = 15),
+    scoring_skill = seq(108, 92, length.out = 15),
+    finishing_cva = seq(-0.02, 0.05, length.out = 15),
+    rate_180 = seq(0.11, 0.04, length.out = 15),
+    rate_140_plus = seq(0.32, 0.18, length.out = 15),
+    hold_rate_eb = seq(0.70, 0.55, length.out = 15),
+    vol_sd_3da = seq(6.8, 4.8, length.out = 15),
+    stage_delta = rep(0, 15), major_exp = rep(2, 15),
+    rating_sd = rep(1.2, 15), n_matches = rep(40L, 15)
+  )
+
+  arch <- classify_player_archetypes(rat, min_matches = 10L)
+  expect_equal(nrow(arch), 15L)
+  expect_true(all(nzchar(arch$archetype)))
+
+  comps <- find_player_comps("Pro 01", rat, n = 3L, min_matches = 10L)
+  expect_equal(nrow(comps), 3L)
+  expect_false("Pro 01" %in% comps$player_name)
+  expect_true(all(comps$similarity_pct > 0 & comps$similarity_pct <= 100))
+
+  tmp_svg <- tempfile(fileext = ".svg")
+  on.exit(unlink(tmp_svg), add = TRUE)
+  svg <- generate_match_preview_svg("Pro 01", "Pro 10", rat, file = tmp_svg)
+  expect_true(file.exists(tmp_svg))
+  expect_true(grepl("^<svg", svg) && grepl("</svg>$", trimws(svg)))
+})

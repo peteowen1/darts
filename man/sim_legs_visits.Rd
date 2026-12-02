@@ -4,7 +4,15 @@
 \alias{sim_legs_visits}
 \title{Simulate N legs of 501 visit-by-visit between two player profiles}
 \usage{
-sim_legs_visits(p1_row, p2_row, visit_model, p1_starts = TRUE, n_legs = 2000L)
+sim_legs_visits(
+  p1_row,
+  p2_row,
+  visit_model,
+  p1_starts = TRUE,
+  n_legs = 2000L,
+  double_in = FALSE,
+  p_double_in = 0.48
+)
 }
 \arguments{
 \item{p1_row, p2_row}{1-row tibbles from \code{visit_model$profiles}.}
@@ -15,6 +23,12 @@ sim_legs_visits(p1_row, p2_row, visit_model, p1_starts = TRUE, n_legs = 2000L)
 Player 1 throws first).}
 
 \item{n_legs}{Number of legs to simulate (default \code{2000L}).}
+
+\item{double_in}{Logical; if \code{TRUE}, enforces World Grand Prix Double-In
+Double-Out opening double physics (default \code{FALSE}).}
+
+\item{p_double_in}{Baseline per-dart probability of hitting the opening double
+when \code{double_in = TRUE} (default \code{0.48}, shifted by player \code{co_logit_shift}).}
 }
 \value{
 A list of length-\code{n_legs} vectors: \code{p1_won}, \code{winner_darts},
