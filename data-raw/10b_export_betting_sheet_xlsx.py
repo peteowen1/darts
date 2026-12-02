@@ -187,24 +187,24 @@ def build_workbook(out_dir):
         for ci, v in enumerate(vals, start=1):
             ws1.cell(row=idx, column=ci, value=v)
 
-        # Dynamic Excel formulas for columns P..T (16..20)!
-        # H=Model_Prob, J=BF_Back, L=BF_Lay, $B$2=Bankroll, $D$2=Comm, $F$2=KellyMult, $H$2=MaxStakePct, $J$2=MinEdgePP
-        # Back EV = H*(J-1)*(1-$D$2) - (1-H)
-        # Lay EV (on liability L-1) = ((1-H)*(1-$D$2) - H*(L-1)) / (L-1)
-        f_back_ev = f"IF(AND(ISNUMBER(H{idx}),ISNUMBER(J{idx}),J{idx}>1.01), H{idx}*(J{idx}-1)*(1-$D$2)-(1-H{idx}), -9)"
-        f_lay_ev  = f"IF(AND(ISNUMBER(H{idx}),ISNUMBER(L{idx}),L{idx}>1.01,L{idx}<=100), ((1-H{idx})*(1-$D$2)-H{idx}*(L{idx}-1))/(L{idx}-1), -9)"
+        # Dynamic Excel & Google Sheets-safe formulas for columns P..T (16..20)!
+        # Note: AND()/OR() do NOT short-circuit division in Excel/Sheets, so every reciprocal uses IFERROR/IF!
+        f_back_ev   = f"IFERROR(IF(AND(ISNUMBER(H{idx}),ISNUMBER(J{idx}),J{idx}>1.01),H{idx}*(J{idx}-1)*(1-$D$2)-(1-H{idx}),-9),-9)"
+        f_lay_ev    = f"IFERROR(IF(AND(ISNUMBER(H{idx}),ISNUMBER(L{idx}),L{idx}>1.01,L{idx}<=100),((1-H{idx})*(1-$D$2)-H{idx}*(L{idx}-1))/(L{idx}-1),-9),-9)"
+        f_back_edge = f"IFERROR(IF(AND(ISNUMBER(H{idx}),ISNUMBER(J{idx}),J{idx}>1.01),100*(H{idx}-1/J{idx}),-999),-999)"
+        f_lay_edge  = f"IFERROR(IF(AND(ISNUMBER(H{idx}),ISNUMBER(L{idx}),L{idx}>1.01,L{idx}<=100),100*(1/L{idx}-H{idx}),-999),-999)"
 
         # Col P (16): Best_Side
-        ws1.cell(row=idx, column=16, value=f'=IF(NOT(ISNUMBER(H{idx})),"INFO",IF(AND({f_back_ev}>0,{f_back_ev}>={f_lay_ev},100*(H{idx}-1/J{idx})>=$J$2),"BACK",IF(AND({f_lay_ev}>0,{f_lay_ev}>{f_back_ev},100*(1/L{idx}-H{idx})>=$J$2),"LAY","PASS")))')
+        ws1.cell(row=idx, column=16, value=f'=IF(NOT(ISNUMBER(H{idx})),"INFO",IF(AND({f_back_ev}>0,{f_back_ev}>={f_lay_ev},{f_back_edge}>=$J$2),"BACK",IF(AND({f_lay_ev}>0,{f_lay_ev}>{f_back_ev},{f_lay_edge}>=$J$2),"LAY","PASS")))')
         # Col Q (17): Action_Odds
         ws1.cell(row=idx, column=17, value=f'=IF(P{idx}="BACK",J{idx},IF(P{idx}="LAY",L{idx},""))')
-        # Col R (18): Edge_pp (always shows best raw edge even if PASS, so sortable!)
-        ws1.cell(row=idx, column=18, value=f'=IF(NOT(ISNUMBER(H{idx})),"",IF(AND(ISNUMBER(J{idx}),J{idx}>1.01,OR(NOT(ISNUMBER(L{idx})),L{idx}<=1.01,(H{idx}-1/J{idx})>=(1/L{idx}-H{idx}))),100*(H{idx}-1/J{idx}),IF(AND(ISNUMBER(L{idx}),L{idx}>1.01),100*(1/L{idx}-H{idx}),"")))')
+        # Col R (18): Edge_pp (always shows best raw edge even if PASS, zero #DIV/0!)
+        ws1.cell(row=idx, column=18, value=f'=IF(NOT(ISNUMBER(H{idx})),"",IF(MAX({f_back_edge},{f_lay_edge})<-500,"",MAX({f_back_edge},{f_lay_edge})))')
         # Col S (19): Net_EV_Pct (best of Back EV or Lay EV)
         ws1.cell(row=idx, column=19, value=f'=IF(NOT(ISNUMBER(H{idx})),"",IF(MAX({f_back_ev},{f_lay_ev})<-5,"",MAX({f_back_ev},{f_lay_ev})))')
         # Col T (20): Kelly_Stake_AUD (risk amount: Back stake or Lay liability, capped at MaxStakePct * Bankroll)
-        f_k_back = f"MIN($H$2, $F$2 * MAX(0, (H{idx}*((J{idx}-1)*(1-$D$2)+1)-1)/((J{idx}-1)*(1-$D$2)))) * $B$2"
-        f_k_lay  = f"MIN($H$2, $F$2 * MAX(0, ((1-H{idx})*(1-$D$2)-H{idx}*(L{idx}-1))/(1-$D$2))) * $B$2"
+        f_k_back = f"IFERROR(MIN($H$2,$F$2*MAX(0,(H{idx}*((J{idx}-1)*(1-$D$2)+1)-1)/((J{idx}-1)*(1-$D$2))))*$B$2,0)"
+        f_k_lay  = f"IFERROR(MIN($H$2,$F$2*MAX(0,((1-H{idx})*(1-$D$2)-H{idx}*(L{idx}-1))/(1-$D$2)))*$B$2,0)"
         ws1.cell(row=idx, column=20, value=f'=IF(P{idx}="BACK",{f_k_back},IF(P{idx}="LAY",{f_k_lay},0))')
         # Col U (21): Flags
         ws1.cell(row=idx, column=21, value="" if pd.isna(r.flags) else str(r.flags))
