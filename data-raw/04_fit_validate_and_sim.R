@@ -456,11 +456,38 @@ cli_alert_success(
   "All CI guardrails PASSED: {nrow(all_matches)} matches | {nrow(visits_df)} visits | b_bt={round(leg_model_final$b_bt, 4)} | max|ITG-avg|={round(max_itg_diff, 2)} | top10 med w_scoring_v={round(top10_w_med, 1)} | R1 Exact-vs-Visit r={round(r1_corr_ev, 4)} | 128/128 WC players!"
 )
 
-ratings_web <- ratings |>
+ratings_web_base <- ratings |>
   filter(player_key %in% draw$player_key | !is.na(oom_rank) | n_pro_matches >= 1L | n_matches >= 10L) |>
   arrange(desc(itg_rating)) |>
-  mutate(itg_rank = row_number()) |>
-  enrich_ratings_dna(visits = visits_df, n_comps = 3L, min_matches_comps = 15L, min_setups = 50L)
+  mutate(itg_rank = row_number())
+
+top150_pro_keys <- ratings_web_base |>
+  filter(n_matches_365 >= 10L | pbp_matches >= 5L) |>
+  slice_head(n = 150L) |>
+  pull(player_key)
+profile_keys <- unique(c(draw$player_key, top150_pro_keys))
+
+player_doubles_web <- compute_player_doubles(visits_df, player_keys = profile_keys, prior_n = 15)
+doubles_summary_web <- summarize_fav_doubles(player_doubles_web)
+player_checkouts_web <- compute_player_checkouts(
+  visits_df,
+  ratings = ratings_web_base,
+  checkout_curve = co_curve,
+  doubles_summary = doubles_summary_web,
+  player_keys = profile_keys,
+  min_visits = 3L,
+  prior_n = 12
+)
+
+ratings_web <- enrich_ratings_dna(
+  ratings_web_base,
+  visits = visits_df,
+  legs = legs_df,
+  doubles_tbl = compute_player_doubles(visits_df, player_keys = ratings_web_base$player_key, prior_n = 15),
+  n_comps = 3L,
+  min_matches_comps = 15L,
+  min_setups = 50L
+)
 matches_web <- all_matches |>
   filter(year >= 2025L, tier != "regional" | p1_key %in% draw$player_key | p2_key %in% draw$player_key)
 
@@ -472,7 +499,9 @@ written_files <- export_itg_parquets(
   pairwise = pairwise_64,
   r1_props = r1_props,
   visit_profiles = vm$profiles |> filter(player_key %in% draw$player_key | n_scoring_visits >= 100L),
-  checkout_curve = co_curve
+  checkout_curve = co_curve,
+  player_doubles = player_doubles_web,
+  player_checkouts = player_checkouts_web
 )
 
 # 10. Mandatory post-export binary audit (zero int64, zero Inf, zero NaN across every exported parquet!)

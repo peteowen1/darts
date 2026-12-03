@@ -46,5 +46,15 @@ utils::globalVariables(c(
   "w_breaks", "w_co_att", "w_co_hits", "w_exp_co", "w_first9_v", "w_holds",
   "w_legs_rec", "w_legs_started", "w_scoring_v", "weight", "winner",
   "winner_darts", "winner_key", "winner_side", "won", "year",
-  "z_finishing", "z_scoring", "z_volatility"
+  "z_finishing", "z_scoring", "z_volatility",
+  "attempt_share", "b100", "b140", "b180", "b60", "bsub",
+  "c100", "c140", "c180", "c60", "career_9darters", "csub",
+  "d1", "d2", "d3", "double_bed",
+  "fav_double_1", "fav_double_1_share", "fav_double_2", "fav_double_3",
+  "h_tp", "hit", "hit_9d", "hit_rate_eb", "is_bust", "is_nine_darter",
+  "n_attempts", "n_hits", "n_pbp_legs", "n_sc", "n_tp",
+  "p_9darter_leg", "p_checkout_eb", "p_prior", "p_sum", "p_tour",
+  "p_visit_100", "p_visit_140", "p_visit_180", "p_visit_60", "p_visit_sub60",
+  "pct_ton_plus_co", "preferred_route", "s1", "score_rem",
+  "top_leave", "tot_att", "tour_hit_rate", "tour_share", "valid_leave"
 ))

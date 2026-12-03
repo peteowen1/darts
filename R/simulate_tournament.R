@@ -269,7 +269,9 @@ simulate_wc_bracket <- function(draw,
       half_strength = round(h_str, 2),
       r1_title_leverage_pp = round(r1_lev_pp, 3),
       rounds_won = rounds_won,
-      is_eliminated = is_eliminated
+      is_eliminated = is_eliminated,
+      n_matches_completed = as.integer(if (!is.null(completed_results)) nrow(completed_results) else 0L),
+      last_updated_utc = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
     )
 
   # Exact (match-form-integrated) Round 1 matchup table (64 matches)

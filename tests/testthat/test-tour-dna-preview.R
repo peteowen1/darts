@@ -142,4 +142,56 @@ test_that("simulate_wc_bracket tracks rounds_won and is_eliminated on locked mat
   expect_true(s$is_eliminated[s$player_key == "player 001"])
   expect_false(s$is_eliminated[s$player_key == "player 002"])
   expect_equal(sum(s$rounds_won), 1L)
+  expect_equal(unique(s$n_matches_completed), 1L)
+  expect_true(all(grepl("^20[0-9]{2}-", s$last_updated_utc)))
+})
+
+test_that("compute_player_doubles, checkouts, and scoring kernel produce valid profiles", {
+  set.seed(123)
+  visits <- tibble::tibble(
+    player_key = rep(c("p_d10", "p_d16"), each = 250L),
+    score_before = c(
+      rep(20L, 40L), rep(40L, 20L), rep(25L, 15L), rep(100L, 15L), rep(180L, 10L), rep(301L, 150L),
+      rep(32L, 45L), rep(16L, 20L), rep(52L, 15L), rep(100L, 15L), rep(180L, 10L), rep(301L, 145L)
+    ),
+    turn_score = c(
+      rep(20L, 25L), rep(10L, 15L), rep(40L, 12L), rep(20L, 8L), rep(5L, 15L), rep(100L, 5L), rep(60L, 10L), rep(140L, 10L), sample(c(180L, 140L, 100L, 60L, 45L), 150L, TRUE),
+      rep(32L, 28L), rep(16L, 17L), rep(16L, 12L), rep(8L, 8L), rep(20L, 15L), rep(100L, 4L), rep(60L, 11L), rep(148L, 10L), sample(c(180L, 140L, 100L, 60L, 45L), 145L, TRUE)
+    )
+  ) |>
+    dplyr::mutate(
+      score_after = pmax(0L, score_before - turn_score),
+      is_checkout = (score_after == 0L),
+      is_checkout_attempt = (score_before <= 170L),
+      is_bust = FALSE
+    )
+
+  dbl <- compute_player_doubles(visits, player_keys = c("p_d10", "p_d16"))
+  expect_true("_tour_avg" %in% dbl$player_key)
+  expect_equal(nrow(dbl), 3L * 11L)
+  expect_true(all(dbl$hit_rate_eb > 0 & dbl$hit_rate_eb < 1))
+
+  fav <- summarize_fav_doubles(dbl)
+  expect_equal(fav$fav_double_1[fav$player_key == "p_d10"], "D10")
+  expect_equal(fav$fav_double_1[fav$player_key == "p_d16"], "D16")
+
+  rat <- tibble::tibble(player_key = c("p_d10", "p_d16"), finishing_cva = c(0.03, -0.01))
+  chk <- compute_player_checkouts(visits, rat, doubles_summary = fav, player_keys = c("p_d10", "p_d16"))
+  expect_true("_tour_avg" %in% chk$player_key)
+  expect_equal(sum(chk$player_key == "_tour_avg"), 212L)
+  expect_true(all(c("player_key", "score_rem", "n_visits", "p_checkout_eb", "top_leave", "preferred_route") %in% names(chk)))
+  # p_d10 on 25 leaves 20 -> "S5 · D10"
+  r25 <- chk$preferred_route[chk$player_key == "p_d10" & chk$score_rem == 25L]
+  expect_equal(r25, "S5 \u00b7 D10")
+
+  legs <- tibble::tibble(
+    p1_key = c("p_d10", "p_d16"), p2_key = c("p_d16", "p_d10"),
+    winner_side = c("home", "away"), is_nine_darter = c(TRUE, FALSE)
+  )
+  kern <- compute_scoring_kernel(visits, legs = legs)
+  expect_equal(nrow(kern), 2L)
+  rs <- kern$p_visit_180 + kern$p_visit_140 + kern$p_visit_100 + kern$p_visit_60 + kern$p_visit_sub60
+  expect_true(all(abs(rs - 1.0) < 1e-3))
+  expect_equal(kern$career_9darters[kern$player_key == "p_d10"], 1L)
+  expect_equal(kern$career_9darters[kern$player_key == "p_d16"], 0L)
 })

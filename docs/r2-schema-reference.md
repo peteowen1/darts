@@ -1,6 +1,6 @@
 # Cloudflare R2 Parquet Schema Reference (`inthegame-data/darts/`)
 
-Authoritative data contract for all **8 public production parquets** published by [04_fit_validate_and_sim.R](file:///C:/dev/darts/data-raw/04_fit_validate_and_sim.R) and consumed by `inthegame-blog` via `hyparquet`.
+Authoritative data contract for all **10 public production parquets** published by [04_fit_validate_and_sim.R](file:///C:/dev/darts/data-raw/04_fit_validate_and_sim.R) and consumed by `inthegame-blog` via `hyparquet`.
 
 - **Public CDN URL**: `https://data.inthegame.blog/darts/<filename>.parquet`
 - **Headers**: `Content-Type: application/vnd.apache.parquet`, `Cache-Control: public, max-age=300` (5-minute edge TTL)
@@ -11,7 +11,7 @@ Authoritative data contract for all **8 public production parquets** published b
 
 ---
 
-## 1. `ratings.parquet` (~2,989 rows, ~1.56 MB)
+## 1. `ratings.parquet` (~2,989 rows, ~1.72 MB)
 Active PDC/WC/Tour players ranked by `itg_rank` (all `90,827` matches used in training; web export trimmed to active/WC/pro players for fast browser load).
 
 | Column | Type | Description |
@@ -19,9 +19,13 @@ Active PDC/WC/Tour players ranked by `itg_rank` (all `90,827` matches used in tr
 | `player_key`, `player_name` | string | Canonical lowercase key & display name |
 | `itg_rank`, `itg_rating`, `rating_sd` | int32 / double | Headline Model v6 composite rating (3DA scale) & epistemic uncertainty |
 | `avg_skill`, `raw_avg_skill`, `vol_sd_3da` | double | Opponent+Tier-adjusted 3DA, unadjusted 3DA, and EB match-to-match volatility SD |
+| `avg_tv_stage`, `avg_floor` | double | Empirical-Bayes shrunk TV stage vs floor (Players Championship) 3DA splits (`prior_legs = 30` toward `avg_skill`) |
 | `bt_theta`, `bt_3da_equiv`, `elo`, `elo_3da_equiv` | double | Time-decayed Ridge Bradley-Terry & dynamic Elo (plus 3DA-scale equivalents) |
 | `scoring_skill`, `first9_skill`, `finishing_cva`, `co_pct_skill` | double | Visit-by-visit PBP scoring, First-9, Checkout Value Added, and Checkout % |
 | `rate_180`, `rate_140_plus`, `rate_100_plus` | double | Per-scoring-visit (`>170`) rates for 180s, 140+, and 100+ |
+| `p_visit_180`, `p_visit_140`, `p_visit_100`, `p_visit_60`, `p_visit_sub60` | double | Shrunk 5-bucket scoring-phase (`>170`) visit distribution summing to `1.0` (powers browser 501 Leg Lab) |
+| `pct_ton_plus_co`, `career_9darters`, `p_9darter_leg` | double / int32 | EB-shrunk `100..170` 1-visit checkout rate (`0..1`), DartConnect PBP 9-darters hit, and EB per-leg 9-darter probability |
+| `fav_double_1`, `fav_double_2`, `fav_double_3`, `fav_double_1_share` | string / double | Top-3 most-targeted doubles (e.g. `"D20"`, `"D10"`, `"D8"`) & share of double-bed attempts on `fav_double_1` (`0..1`) |
 | `hold_rate_eb`, `break_rate_eb`, `stage_delta`, `major_exp` | double | Empirical-Bayes hold/break rates, TV stage delta, `log1p(n_major_matches)` |
 | `n_matches`, `n_matches_365`, `n_pro_matches`, `pbp_matches` | int32 | Match counts & PBP coverage |
 | `oom_rank`, `prize_money_k` | int32 / double | Live PDC Order of Merit rank & prize money (£k) |
@@ -32,7 +36,7 @@ Active PDC/WC/Tour players ranked by `itg_rank` (all `90,827` matches used in tr
 
 ---
 
-## 2. `wc2027_simulation.parquet` (128 rows, ~51 KB)
+## 2. `wc2027_simulation.parquet` (128 rows, ~53 KB)
 50,000-simulation PDC World Championship 2027 forecast for all 128 draw slots.
 
 | Column | Type | Description |
@@ -44,6 +48,7 @@ Active PDC/WC/Tour players ranked by `itg_rank` (all `90,827` matches used in tr
 | `r1_opp_rating`, `path_difficulty_qf`, `quarter_strength`, `half_strength` | double | Draw difficulty analytics (mean expected opponent rating to QF, quarter/half top-4 strength) |
 | `r1_title_leverage_pp` | double | Title-probability swing (`pp`) between winning vs losing Round 1 |
 | `rounds_won`, `is_eliminated` | int32 / bool | Live tournament lock state (`0..7` completed real-world wins & elimination flag) for automatic bracket locking on `world-championship.qmd` |
+| `n_matches_completed`, `last_updated_utc` | int32 / string | Total completed WC matches locked (`0..127`) & ISO-8601 UTC timestamp for live `"Updated after X matches"` UI badge |
 
 ---
 
@@ -96,3 +101,30 @@ Global Empirical-Bayes 1-visit checkout completion probability (`exp_checkout_pr
 
 ## 8. `matches_recent.parquet` (~1.43 MB)
 Recent `2025–2026` PDC/WC match log powering player form sparklines and recent-results tables on `inthegame.blog`.
+
+---
+
+## 9. `player_doubles.parquet` (2,090 rows, ~31.4 KB)
+Per-double-bed attempt shares and Empirical-Bayes checkout hit rates for the WC 2027 field + Top 150 active pros (`189` players) plus `_tour_avg` baseline across all 11 beds (`D20`, `D16`, `D10`, `D8`, `D12`, `D18`, `D4`, `D6`, `D14`, `Bull`, `Other`), powering the heat-mapped SVG dartboard double ring on `/darts/player`.
+
+| Column | Type | Description |
+|---|---|---|
+| `player_key` | string | Canonical player key (or `"_tour_avg"` for tour baseline) |
+| `double_bed` | string | One of `"D20"`, `"D16"`, `"D10"`, `"D8"`, `"D12"`, `"D18"`, `"D4"`, `"D6"`, `"D14"`, `"Bull"`, `"Other"` |
+| `n_attempts`, `n_hits` | int32 | Direct double-bed visits & 1-visit checkouts |
+| `hit_rate_eb` | double | EB-shrunk 1-visit conversion rate (`prior_n = 15` toward tour bed rate) |
+| `attempt_share` | double | Share of player's direct double-bed visits on this bed (`0..1`) |
+
+---
+
+## 10. `player_checkouts.parquet` (26,959 rows, ~164.6 KB)
+Compact player-specific checkout & setup tendencies (`score_rem` `2..170` excluding bogeys + `171..220` setup zone where `n_visits >= 3`) for the WC 2027 field + Top 150 active pros (`189` players), plus a complete `_tour_avg` baseline across all `212` valid scores `2..220`.
+
+| Column | Type | Description |
+|---|---|---|
+| `player_key` | string | Canonical player key (or `"_tour_avg"` for full `2..220` empirical baseline) |
+| `score_rem` | int32 | Remaining score at start of visit (`2..220`, excluding bogeys `159, 162, 163, 165, 166, 168, 169`) |
+| `n_visits` | int32 | Observed visits at this exact remaining score |
+| `p_checkout_eb` | double | EB-shrunk 1-visit checkout probability (`prior_n = 12` toward `plogis(qlogis(tour_p) + 2.5 * finishing_cva)`; `0.0` for `171..220`) |
+| `top_leave` | int32 | Most common non-bust remaining score left when not checking out (nullable) |
+| `preferred_route` | string | Personalized dart route (e.g. `"T20 · S20 · D20"`, `"S12 · D20"`, `"Leave 40 (D20)"`) |

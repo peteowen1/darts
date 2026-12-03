@@ -2,11 +2,13 @@
 % Please edit documentation in R/player_dna.R
 \name{enrich_ratings_dna}
 \alias{enrich_ratings_dna}
-\title{Enrich a ratings table with pre-computed Darts DNA columns for web export}
+\title{Enrich a ratings table with pre-computed Darts DNA & profile columns for web export}
 \usage{
 enrich_ratings_dna(
   ratings,
   visits = NULL,
+  legs = NULL,
+  doubles_tbl = NULL,
   n_comps = 3L,
   min_matches_comps = 15L,
   min_setups = 50L
@@ -15,7 +17,11 @@ enrich_ratings_dna(
 \arguments{
 \item{ratings}{Tibble from \code{\link[=estimate_player_ratings]{estimate_player_ratings()}}.}
 
-\item{visits}{Optional raw visit-by-visit tibble for setup-zone metrics.}
+\item{visits}{Optional raw visit-by-visit tibble for setup-zone, doubles & kernel metrics.}
+
+\item{legs}{Optional raw legs tibble for 9-darter statistics.}
+
+\item{doubles_tbl}{Optional pre-computed tibble from \code{\link[=compute_player_doubles]{compute_player_doubles()}}.}
 
 \item{n_comps}{Number of nearest comps to include in \code{top_comps} (default \code{3L}).}
 
@@ -24,11 +30,13 @@ enrich_ratings_dna(
 \item{min_setups}{Minimum setup-zone visits for \code{\link[=compute_setup_metrics]{compute_setup_metrics()}} (default \code{50L}).}
 }
 \value{
-Enriched ratings tibble with Darts DNA columns appended.
+Enriched ratings tibble with Darts DNA & profile columns appended.
 }
 \description{
 Appends \code{\link[=classify_player_archetypes]{classify_player_archetypes()}} (\code{archetype}, \code{style_tag}, \code{z_scoring},
 \code{z_finishing}, \code{z_volatility}), optional \code{\link[=compute_setup_metrics]{compute_setup_metrics()}} (\code{n_setups},
-\code{pct_prime_2dart}, \code{pct_bogey_given_enter}, \code{pct_fav_double}), and fast
-vectorized nearest-neighbor \code{top_comps} strings (e.g. \code{"Player A · Player B · Player C"}).
+\code{pct_prime_2dart}, \code{pct_bogey_given_enter}, \code{pct_fav_double}), EB-shrunk
+\code{avg_tv_stage} / \code{avg_floor}, top-3 favourite doubles (\code{fav_double_1..3},
+\code{fav_double_1_share}), 5-bucket scoring visit kernel (\code{p_visit_180..sub60}),
+\code{pct_ton_plus_co}, \code{career_9darters}, \code{p_9darter_leg}, and vectorized \code{top_comps}.
 }
