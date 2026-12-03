@@ -12,7 +12,9 @@ export_itg_parquets(
   pairwise = NULL,
   r1_props = NULL,
   visit_profiles = NULL,
-  checkout_curve = NULL
+  checkout_curve = NULL,
+  player_doubles = NULL,
+  player_checkouts = NULL
 )
 }
 \arguments{
@@ -31,6 +33,10 @@ export_itg_parquets(
 \item{visit_profiles}{Optional player visit profiles tibble from \code{\link[=fit_visit_profiles]{fit_visit_profiles()}}.}
 
 \item{checkout_curve}{Optional checkout curve tibble from \code{\link[=fit_checkout_curve]{fit_checkout_curve()}}.}
+
+\item{player_doubles}{Optional per-double breakdown tibble from \code{\link[=compute_player_doubles]{compute_player_doubles()}}.}
+
+\item{player_checkouts}{Optional per-score checkout/setup tibble from \code{\link[=compute_player_checkouts]{compute_player_checkouts()}}.}
 }
 \value{
 Invisibly, character vector of written file paths.

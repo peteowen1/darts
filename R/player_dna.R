@@ -186,22 +186,28 @@ find_player_comps <- function(player, ratings, n = 5L, min_matches = 15L) {
   out[, keep_cols, drop = FALSE]
 }
 
-#' Enrich a ratings table with pre-computed Darts DNA columns for web export
+#' Enrich a ratings table with pre-computed Darts DNA & profile columns for web export
 #'
 #' Appends [classify_player_archetypes()] (`archetype`, `style_tag`, `z_scoring`,
 #' `z_finishing`, `z_volatility`), optional [compute_setup_metrics()] (`n_setups`,
-#' `pct_prime_2dart`, `pct_bogey_given_enter`, `pct_fav_double`), and fast
-#' vectorized nearest-neighbor `top_comps` strings (e.g. `"Player A · Player B · Player C"`).
+#' `pct_prime_2dart`, `pct_bogey_given_enter`, `pct_fav_double`), EB-shrunk
+#' `avg_tv_stage` / `avg_floor`, top-3 favourite doubles (`fav_double_1..3`,
+#' `fav_double_1_share`), 5-bucket scoring visit kernel (`p_visit_180..sub60`),
+#' `pct_ton_plus_co`, `career_9darters`, `p_9darter_leg`, and vectorized `top_comps`.
 #'
 #' @param ratings Tibble from [estimate_player_ratings()].
-#' @param visits Optional raw visit-by-visit tibble for setup-zone metrics.
+#' @param visits Optional raw visit-by-visit tibble for setup-zone, doubles & kernel metrics.
+#' @param legs Optional raw legs tibble for 9-darter statistics.
+#' @param doubles_tbl Optional pre-computed tibble from [compute_player_doubles()].
 #' @param n_comps Number of nearest comps to include in `top_comps` (default `3L`).
 #' @param min_matches_comps Minimum matches for candidate comps (default `15L`).
 #' @param min_setups Minimum setup-zone visits for [compute_setup_metrics()] (default `50L`).
-#' @return Enriched ratings tibble with Darts DNA columns appended.
+#' @return Enriched ratings tibble with Darts DNA & profile columns appended.
 #' @export
 enrich_ratings_dna <- function(ratings,
                                visits = NULL,
+                               legs = NULL,
+                               doubles_tbl = NULL,
                                n_comps = 3L,
                                min_matches_comps = 15L,
                                min_setups = 50L) {
@@ -216,23 +222,89 @@ enrich_ratings_dna <- function(ratings,
   drop_existing <- intersect(
     c("archetype", "style_tag", "z_scoring", "z_finishing", "z_volatility",
       "n_setups", "pct_prime_2dart", "pct_bogey_given_enter", "pct_fav_double",
-      "top_comps"),
+      "top_comps", "avg_tv_stage", "avg_floor",
+      "fav_double_1", "fav_double_2", "fav_double_3", "fav_double_1_share",
+      "p_visit_180", "p_visit_140", "p_visit_100", "p_visit_60", "p_visit_sub60",
+      "pct_ton_plus_co", "career_9darters", "p_9darter_leg"),
     names(r)
   )
   if (length(drop_existing) > 0L) r <- r[, setdiff(names(r), drop_existing), drop = FALSE]
   r <- dplyr::left_join(r, arch, by = "player_key")
 
-  # 2. Optional 171-250 setup-zone metrics
+  # 1b. EB-shrunk TV stage vs floor 3DA splits
+  has_stage_cols <- all(c("stage_w_avg", "eff_legs_stage", "avg_skill") %in% names(r))
+  has_floor_cols <- all(c("floor_w_avg", "eff_legs_floor", "avg_skill") %in% names(r))
+  r$avg_tv_stage <- if (has_stage_cols) {
+    el_s <- dplyr::coalesce(as.numeric(r$eff_legs_stage), 0)
+    sw_s <- dplyr::coalesce(as.numeric(r$stage_w_avg), as.numeric(r$avg_skill))
+    round((el_s * sw_s + 30 * as.numeric(r$avg_skill)) / (el_s + 30), 2)
+  } else {
+    round(as.numeric(r$avg_skill), 2)
+  }
+  r$avg_floor <- if (has_floor_cols) {
+    el_f <- dplyr::coalesce(as.numeric(r$eff_legs_floor), 0)
+    fw_f <- dplyr::coalesce(as.numeric(r$floor_w_avg), as.numeric(r$avg_skill))
+    round((el_f * fw_f + 30 * as.numeric(r$avg_skill)) / (el_f + 30), 2)
+  } else {
+    round(as.numeric(r$avg_skill), 2)
+  }
+
+  # 2. Optional 171-250 setup-zone metrics, favourite doubles & scoring visit kernel
   if (!is.null(visits) && nrow(visits) > 0L) {
     setup_tbl <- compute_setup_metrics(visits, min_setups = min_setups) |>
       dplyr::select(player_key, n_setups, pct_prime_2dart, pct_bogey_given_enter, pct_fav_double) |>
       dplyr::distinct(player_key, .keep_all = TRUE)
     r <- dplyr::left_join(r, setup_tbl, by = "player_key")
+
+    if (is.null(doubles_tbl)) {
+      doubles_tbl <- compute_player_doubles(visits, player_keys = r$player_key)
+    }
+    fav_dbl <- summarize_fav_doubles(doubles_tbl)
+    tour_fb <- doubles_tbl |>
+      dplyr::filter(player_key == "_tour_avg", double_bed != "Other") |>
+      dplyr::arrange(dplyr::desc(attempt_share))
+    fb1 <- if (nrow(tour_fb) >= 1L) tour_fb$double_bed[1L] else "D20"
+    fb2 <- if (nrow(tour_fb) >= 2L) tour_fb$double_bed[2L] else "D16"
+    fb3 <- if (nrow(tour_fb) >= 3L) tour_fb$double_bed[3L] else "D10"
+    fb_sh <- if (nrow(tour_fb) >= 1L) tour_fb$attempt_share[1L] else 0.25
+
+    r <- dplyr::left_join(r, fav_dbl, by = "player_key") |>
+      dplyr::mutate(
+        fav_double_1 = dplyr::coalesce(fav_double_1, fb1),
+        fav_double_2 = dplyr::coalesce(fav_double_2, fb2),
+        fav_double_3 = dplyr::coalesce(fav_double_3, fb3),
+        fav_double_1_share = dplyr::coalesce(fav_double_1_share, fb_sh)
+      )
+
+    kern <- compute_scoring_kernel(visits, legs = legs)
+    r <- dplyr::left_join(r, kern, by = "player_key") |>
+      dplyr::mutate(
+        p_visit_180   = dplyr::coalesce(p_visit_180,   round(stats::median(kern$p_visit_180, na.rm = TRUE), 4)),
+        p_visit_140   = dplyr::coalesce(p_visit_140,   round(stats::median(kern$p_visit_140, na.rm = TRUE), 4)),
+        p_visit_100   = dplyr::coalesce(p_visit_100,   round(stats::median(kern$p_visit_100, na.rm = TRUE), 4)),
+        p_visit_60    = dplyr::coalesce(p_visit_60,    round(stats::median(kern$p_visit_60, na.rm = TRUE), 4)),
+        p_visit_sub60 = dplyr::coalesce(p_visit_sub60, round(stats::median(kern$p_visit_sub60, na.rm = TRUE), 4)),
+        pct_ton_plus_co = dplyr::coalesce(pct_ton_plus_co, round(stats::median(kern$pct_ton_plus_co, na.rm = TRUE), 4)),
+        career_9darters = as.integer(dplyr::coalesce(career_9darters, 0L)),
+        p_9darter_leg = dplyr::coalesce(p_9darter_leg, round(stats::median(kern$p_9darter_leg, na.rm = TRUE), 6))
+      )
   } else {
     r$n_setups <- NA_integer_
     r$pct_prime_2dart <- NA_real_
     r$pct_bogey_given_enter <- NA_real_
     r$pct_fav_double <- NA_real_
+    r$fav_double_1 <- "D20"
+    r$fav_double_2 <- "D16"
+    r$fav_double_3 <- "D10"
+    r$fav_double_1_share <- 0.25
+    r$p_visit_180 <- 0.045
+    r$p_visit_140 <- 0.145
+    r$p_visit_100 <- 0.250
+    r$p_visit_60  <- 0.340
+    r$p_visit_sub60 <- 0.220
+    r$pct_ton_plus_co <- 0.105
+    r$career_9darters <- 0L
+    r$p_9darter_leg <- 0.0004
   }
 
   # 3. Vectorized nearest-neighbor top_comps (matching find_player_comps weights)
