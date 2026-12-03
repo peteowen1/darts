@@ -34,6 +34,15 @@ double_bed_levels <- function() {
   c("D20", "D16", "D10", "D8", "D12", "D18", "D4", "D6", "D14", "Bull", "Other")
 }
 
+double_bed_color <- function(bed) {
+  cols <- c(
+    D20 = "Red", D16 = "Green", D10 = "Red", D8 = "Red", D12 = "Red",
+    D18 = "Red", D4 = "Green", D6 = "Green", D14 = "Red", Bull = "Red",
+    Other = "Mixed"
+  )
+  unname(cols[bed])
+}
+
 double_bed_value <- function(bed) {
   vals <- c(D20 = 40L, D16 = 32L, D10 = 20L, D8 = 16L, D12 = 24L,
             D18 = 36L, D4 = 8L, D6 = 12L, D14 = 28L, Bull = 50L)
@@ -65,9 +74,9 @@ compute_player_doubles <- function(visits, player_keys = NULL, prior_n = 15) {
 
   if (nrow(sub) == 0L) {
     return(tibble::tibble(
-      player_key = character(), double_bed = character(),
+      player_key = character(), double_bed = character(), bed_color = character(),
       n_attempts = integer(), n_hits = integer(),
-      hit_rate_eb = numeric(), attempt_share = numeric()
+      hit_rate_eb = numeric(), attempt_share = numeric(), hit_share = numeric()
     ))
   }
 
@@ -79,25 +88,29 @@ compute_player_doubles <- function(visits, player_keys = NULL, prior_n = 15) {
   tour_tbl <- tibble::tibble(double_bed = beds) |>
     dplyr::left_join(tibble::as_tibble(tour_agg), by = "double_bed") |>
     dplyr::mutate(
+      bed_color = double_bed_color(double_bed),
       n_attempts = as.integer(dplyr::coalesce(n_attempts, 0L)),
       n_hits = as.integer(dplyr::coalesce(n_hits, 0L)),
       tour_hit_rate = ifelse(n_attempts > 0L, n_hits / n_attempts, 0.35),
-      attempt_share = ifelse(sum(n_attempts) > 0L, n_attempts / sum(n_attempts), 1 / length(beds))
+      attempt_share = ifelse(sum(n_attempts) > 0L, n_attempts / sum(n_attempts), 1 / length(beds)),
+      tour_hit_share = ifelse(sum(n_hits) > 0L, n_hits / sum(n_hits), 1 / length(beds))
     )
 
   tour_out <- tour_tbl |>
     dplyr::transmute(
       player_key = "_tour_avg",
       double_bed,
+      bed_color,
       n_attempts = as.integer(n_attempts),
       n_hits = as.integer(n_hits),
       hit_rate_eb = round(tour_hit_rate, 4),
-      attempt_share = round(attempt_share, 4)
+      attempt_share = round(attempt_share, 4),
+      hit_share = round(tour_hit_share, 4)
     )
 
   # Per-player aggregation
   p_agg <- sub[, .(n_attempts = .N, n_hits = sum(hit)), by = .(player_key, double_bed)]
-  p_tot <- p_agg[, .(tot_att = sum(n_attempts)), by = player_key]
+  p_tot <- p_agg[, .(tot_att = sum(n_attempts), tot_hits = sum(n_hits)), by = player_key]
 
   if (is.null(player_keys)) {
     keep_keys <- p_tot[tot_att >= 10L]$player_key
@@ -116,19 +129,23 @@ compute_player_doubles <- function(visits, player_keys = NULL, prior_n = 15) {
   p_tbl <- grid |>
     dplyr::left_join(tibble::as_tibble(p_agg), by = c("player_key", "double_bed")) |>
     dplyr::left_join(tibble::as_tibble(p_tot), by = "player_key") |>
-    dplyr::left_join(tour_tbl |> dplyr::select(double_bed, tour_hit_rate, tour_share = attempt_share),
-                     by = "double_bed") |>
+    dplyr::left_join(
+      tour_tbl |> dplyr::select(double_bed, bed_color, tour_hit_rate, tour_share = attempt_share, tour_hit_share),
+      by = "double_bed"
+    ) |>
     dplyr::mutate(
       n_attempts = as.integer(dplyr::coalesce(n_attempts, 0L)),
       n_hits = as.integer(dplyr::coalesce(n_hits, 0L)),
       tot_att = as.integer(dplyr::coalesce(tot_att, 0L)),
+      tot_hits = as.integer(dplyr::coalesce(tot_hits, 0L)),
       hit_rate_eb = round((n_hits + prior_n * tour_hit_rate) / (n_attempts + prior_n), 4),
       attempt_share = round(
         ifelse(tot_att > 0L, n_attempts / tot_att, tour_share),
         4
-      )
+      ),
+      hit_share = round((n_hits + prior_n * tour_hit_share) / (tot_hits + prior_n), 4)
     ) |>
-    dplyr::select(player_key, double_bed, n_attempts, n_hits, hit_rate_eb, attempt_share)
+    dplyr::select(player_key, double_bed, bed_color, n_attempts, n_hits, hit_rate_eb, attempt_share, hit_share)
 
   dplyr::bind_rows(tour_out, p_tbl)
 }
@@ -156,13 +173,23 @@ summarize_fav_doubles <- function(doubles_tbl, min_attempts = 5L) {
     return(tibble::tibble(
       player_key = character(), fav_double_1 = character(),
       fav_double_2 = character(), fav_double_3 = character(),
-      fav_double_1_share = numeric()
+      fav_double_1_share = numeric(), p_win_double_red = numeric(),
+      double_style = character()
     ))
   }
 
   tot_map <- p_only |>
     dplyr::group_by(player_key) |>
-    dplyr::summarise(tot_att = sum(n_attempts), .groups = "drop")
+    dplyr::summarise(
+      tot_att = sum(n_attempts),
+      # Red share from named beds + 0.52 of Other (even red beds in Other: D2, D3, D7, D13 -> ~45%)
+      p_red = sum(ifelse(bed_color == "Red", hit_share, ifelse(bed_color == "Mixed", 0.45 * hit_share, 0))),
+      d20_sh = sum(ifelse(double_bed == "D20", attempt_share, 0)),
+      d16_sh = sum(ifelse(double_bed == "D16", attempt_share, 0)),
+      d10_sh = sum(ifelse(double_bed == "D10", attempt_share, 0)),
+      d8_sh  = sum(ifelse(double_bed == "D8",  attempt_share, 0)),
+      .groups = "drop"
+    )
 
   ranked <- p_only |>
     dplyr::filter(double_bed != "Other") |>
@@ -181,7 +208,19 @@ summarize_fav_doubles <- function(doubles_tbl, min_attempts = 5L) {
       fav_double_1 = ifelse(tot_att >= as.integer(min_attempts), d1, fb1),
       fav_double_2 = ifelse(tot_att >= as.integer(min_attempts), d2, fb2),
       fav_double_3 = ifelse(tot_att >= as.integer(min_attempts), d3, fb3),
-      fav_double_1_share = round(ifelse(tot_att >= as.integer(min_attempts), s1, fb_share), 4)
+      fav_double_1_share = round(ifelse(tot_att >= as.integer(min_attempts), s1, fb_share), 4),
+      p_win_double_red = round(pmin(0.95, pmax(0.30, p_red)), 4),
+      double_style = dplyr::case_when(
+        tot_att < as.integer(min_attempts) ~ "Balanced Finisher",
+        d20_sh >= 0.36                     ~ "D20 Purist",
+        d20_sh + d10_sh >= 0.48 & d10_sh >= 0.16 ~ "Tops & D10 Specialist",
+        d16_sh >= 0.28                     ~ "D16 Classic",
+        d16_sh + d8_sh >= 0.36 & d16_sh >= 0.18  ~ "D16 & D8 Specialist",
+        d10_sh >= 0.22                     ~ "D10 Specialist",
+        p_red >= 0.76                      ~ "Red-Bed Specialist",
+        p_red <= 0.63                      ~ "Green-Side Finisher",
+        TRUE                               ~ "Balanced Finisher"
+      )
     )
   ranked
 }
@@ -582,4 +621,103 @@ compute_scoring_kernel <- function(visits, legs = NULL, prior_n = 40) {
   }
 
   res
+}
+
+#' Predict Match-Level Winning Double & Checkout Colour (Red vs Green) Fair Odds
+#'
+#' Computes the probability distribution over which double bed (`D20`, `D16`,
+#' `D10`, ..., `Bull`, `Other`) closes the match, weighting each player's
+#' Empirical-Bayes `hit_share` by their match win probability (`p1_win` and
+#' `1 - p1_win`), plus the implied Red vs Green winning checkout colour odds.
+#'
+#' @param p1 Player 1 name or `player_key`.
+#' @param p2 Player 2 name or `player_key`.
+#' @param p1_win Probability Player 1 wins the match (`0..1`).
+#' @param player_doubles Tibble from [compute_player_doubles()].
+#' @return A list with `doubles` (11-row tibble of `double_bed`, `bed_color`,
+#'   `prob`, `fair_odds`, `p1_share`, `p2_share`) and `color` (2-row tibble of
+#'   `Red` and `Green` winning checkout probabilities & fair odds).
+#' @export
+predict_winning_double <- function(p1, p2, p1_win, player_doubles) {
+  k1 <- make_player_key(normalize_player_name(p1))
+  k2 <- make_player_key(normalize_player_name(p2))
+  d <- tibble::as_tibble(player_doubles)
+  tour <- d |> dplyr::filter(player_key == "_tour_avg")
+
+  get_prof <- function(k) {
+    sub <- d |> dplyr::filter(player_key == k)
+    if (nrow(sub) == 0L) tour else sub
+  }
+
+  d1 <- get_prof(k1) |> dplyr::select(double_bed, bed_color, p1_share = hit_share)
+  d2 <- get_prof(k2) |> dplyr::select(double_bed, p2_share = hit_share)
+
+  out <- d1 |>
+    dplyr::left_join(d2, by = "double_bed") |>
+    dplyr::mutate(
+      prob = p1_win * p1_share + (1 - p1_win) * p2_share,
+      prob = prob / sum(prob),
+      fair_odds = round(1 / pmax(1e-6, prob), 2),
+      prob = round(prob, 4)
+    ) |>
+    dplyr::arrange(dplyr::desc(prob))
+
+  p_red <- sum(ifelse(out$bed_color == "Red", out$prob, ifelse(out$bed_color == "Mixed", 0.45 * out$prob, 0)))
+  p_red <- min(0.99, max(0.01, p_red))
+  color_tbl <- tibble::tibble(
+    color = c("Red", "Green"),
+    prob = round(c(p_red, 1 - p_red), 4),
+    fair_odds = round(1 / c(p_red, 1 - p_red), 2)
+  )
+
+  list(doubles = out, color = color_tbl)
+}
+
+#' Predict Tournament-Wide Championship-Winning Double Market
+#'
+#' Aggregates every contender's `p_Winner` from [simulate_wc_bracket()] against
+#' their Empirical-Bayes winning double distribution (`hit_share`) to produce
+#' fair probabilities and odds for the tournament's Championship-Winning Double.
+#'
+#' @param wc_sim_summary 128-row summary tibble from [simulate_wc_bracket()].
+#' @param player_doubles Tibble from [compute_player_doubles()].
+#' @return 11-row tibble with `double_bed`, `bed_color`, `prob`, `fair_odds`,
+#'   and `top_driver` (contender contributing the most probability mass to that bed).
+#' @export
+predict_tournament_winning_double <- function(wc_sim_summary, player_doubles) {
+  sim <- tibble::as_tibble(wc_sim_summary) |>
+    dplyr::select(player_key, player_name, p_Winner)
+  d <- tibble::as_tibble(player_doubles)
+  tour <- d |>
+    dplyr::filter(player_key == "_tour_avg") |>
+    dplyr::select(double_bed, bed_color, tour_hs = hit_share)
+
+  p_only <- d |>
+    dplyr::filter(player_key != "_tour_avg") |>
+    dplyr::select(player_key, double_bed, hit_share)
+
+  grid <- dplyr::cross_join(sim, tour) |>
+    dplyr::left_join(p_only, by = c("player_key", "double_bed")) |>
+    dplyr::mutate(
+      hs = dplyr::coalesce(hit_share, tour_hs),
+      contrib = p_Winner * hs
+    )
+
+  tot_w <- sum(sim$p_Winner, na.rm = TRUE)
+  if (tot_w <= 0) tot_w <- 1
+
+  grid |>
+    dplyr::arrange(double_bed, dplyr::desc(contrib)) |>
+    dplyr::group_by(double_bed, bed_color) |>
+    dplyr::summarise(
+      prob = sum(contrib, na.rm = TRUE) / tot_w,
+      top_driver = dplyr::first(player_name),
+      .groups = "drop"
+    ) |>
+    dplyr::mutate(
+      prob = prob / sum(prob),
+      fair_odds = round(1 / pmax(1e-6, prob), 2),
+      prob = round(prob, 4)
+    ) |>
+    dplyr::arrange(dplyr::desc(prob))
 }

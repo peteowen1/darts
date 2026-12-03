@@ -1,6 +1,6 @@
 # Cloudflare R2 Parquet Schema Reference (`inthegame-data/darts/`)
 
-Authoritative data contract for all **10 public production parquets** published by [04_fit_validate_and_sim.R](file:///C:/dev/darts/data-raw/04_fit_validate_and_sim.R) and consumed by `inthegame-blog` via `hyparquet`.
+Authoritative data contract for all **11 public production parquets** published by [04_fit_validate_and_sim.R](file:///C:/dev/darts/data-raw/04_fit_validate_and_sim.R) and consumed by `inthegame-blog` via `hyparquet`.
 
 - **Public CDN URL**: `https://data.inthegame.blog/darts/<filename>.parquet`
 - **Headers**: `Content-Type: application/vnd.apache.parquet`, `Cache-Control: public, max-age=300` (5-minute edge TTL)
@@ -26,6 +26,7 @@ Active PDC/WC/Tour players ranked by `itg_rank` (all `90,827` matches used in tr
 | `p_visit_180`, `p_visit_140`, `p_visit_100`, `p_visit_60`, `p_visit_sub60` | double | Shrunk 5-bucket scoring-phase (`>170`) visit distribution summing to `1.0` (powers browser 501 Leg Lab) |
 | `pct_ton_plus_co`, `career_9darters`, `p_9darter_leg` | double / int32 | EB-shrunk `100..170` 1-visit checkout rate (`0..1`), DartConnect PBP 9-darters hit, and EB per-leg 9-darter probability |
 | `fav_double_1`, `fav_double_2`, `fav_double_3`, `fav_double_1_share` | string / double | Top-3 most-targeted doubles (e.g. `"D20"`, `"D10"`, `"D8"`) & share of double-bed attempts on `fav_double_1` (`0..1`) |
+| `p_win_double_red`, `double_style` | double / string | Share of winning checkouts on Red doubles (`0..1`) & double-style label (`"D20 Purist"`, `"Tops & D10 Specialist"`, `"D16 & D8 Specialist"`, etc.) |
 | `hold_rate_eb`, `break_rate_eb`, `stage_delta`, `major_exp` | double | Empirical-Bayes hold/break rates, TV stage delta, `log1p(n_major_matches)` |
 | `n_matches`, `n_matches_365`, `n_pro_matches`, `pbp_matches` | int32 | Match counts & PBP coverage |
 | `oom_rank`, `prize_money_k` | int32 / double | Live PDC Order of Merit rank & prize money (£k) |
@@ -104,16 +105,16 @@ Recent `2025–2026` PDC/WC match log powering player form sparklines and recent
 
 ---
 
-## 9. `player_doubles.parquet` (2,090 rows, ~31.4 KB)
-Per-double-bed attempt shares and Empirical-Bayes checkout hit rates for the WC 2027 field + Top 150 active pros (`189` players) plus `_tour_avg` baseline across all 11 beds (`D20`, `D16`, `D10`, `D8`, `D12`, `D18`, `D4`, `D6`, `D14`, `Bull`, `Other`), powering the heat-mapped SVG dartboard double ring on `/darts/player`.
+## 9. `player_doubles.parquet` (2,090 rows, ~41.8 KB)
+Per-double-bed attempt shares, winning checkout shares, and Empirical-Bayes hit rates for the WC 2027 field + Top 150 active pros (`189` players) plus `_tour_avg` baseline across all 11 beds (`D20`, `D16`, `D10`, `D8`, `D12`, `D18`, `D4`, `D6`, `D14`, `Bull`, `Other`), powering the heat-mapped SVG dartboard double ring and live Winning Double calculators.
 
 | Column | Type | Description |
 |---|---|---|
 | `player_key` | string | Canonical player key (or `"_tour_avg"` for tour baseline) |
-| `double_bed` | string | One of `"D20"`, `"D16"`, `"D10"`, `"D8"`, `"D12"`, `"D18"`, `"D4"`, `"D6"`, `"D14"`, `"Bull"`, `"Other"` |
+| `double_bed`, `bed_color` | string | Double bed (`"D20"`..`"Bull"`, `"Other"`) and dartboard colour (`"Red"`, `"Green"`, `"Mixed"`) |
 | `n_attempts`, `n_hits` | int32 | Direct double-bed visits & 1-visit checkouts |
 | `hit_rate_eb` | double | EB-shrunk 1-visit conversion rate (`prior_n = 15` toward tour bed rate) |
-| `attempt_share` | double | Share of player's direct double-bed visits on this bed (`0..1`) |
+| `attempt_share`, `hit_share` | double | Share of player's direct double-bed attempts & EB-shrunk share of winning checkouts on this bed (`0..1`) |
 
 ---
 
@@ -128,3 +129,14 @@ Compact player-specific checkout & setup tendencies (`score_rem` `2..170` exclud
 | `p_checkout_eb` | double | EB-shrunk 1-visit checkout probability (`prior_n = 12` toward `plogis(qlogis(tour_p) + 2.5 * finishing_cva)`; `0.0` for `171..220`) |
 | `top_leave` | int32 | Most common non-bust remaining score left when not checking out (nullable) |
 | `preferred_route` | string | Personalized dart route (e.g. `"T20 · S20 · D20"`, `"S12 · D20"`, `"Leave 40 (D20)"`) |
+
+---
+
+## 11. `wc2027_winning_double.parquet` (11 rows, ~1.9 KB)
+Tournament-wide **2026/27 WC Championship-Winning Double** forecast weighted by every contender's `p_Winner` and EB `hit_share` across all 11 double beds.
+
+| Column | Type | Description |
+|---|---|---|
+| `double_bed`, `bed_color` | string | Double bed (`"D20"`..`"Bull"`, `"Other"`) and colour (`"Red"`, `"Green"`, `"Mixed"`) |
+| `prob`, `fair_odds` | double | Championship-winning double probability (`0..1`, sums to `1.0`) & decimal fair odds (`1 / prob`) |
+| `top_driver` | string | Contender contributing the largest probability mass to that double bed |

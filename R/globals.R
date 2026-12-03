@@ -56,5 +56,8 @@ utils::globalVariables(c(
   "p_9darter_leg", "p_checkout_eb", "p_prior", "p_sum", "p_tour",
   "p_visit_100", "p_visit_140", "p_visit_180", "p_visit_60", "p_visit_sub60",
   "pct_ton_plus_co", "preferred_route", "s1", "score_rem",
-  "top_leave", "tot_att", "tour_hit_rate", "tour_share", "valid_leave"
+  "top_leave", "tot_att", "tour_hit_rate", "tour_share", "valid_leave",
+  "bed_color", "contrib", "d10_sh", "d16_sh", "d20_sh", "d8_sh", "double_style",
+  "hit_share", "hs", "p_red", "p_win_double_red", "p1_share", "p2_share",
+  "tot_hits", "tour_hit_share", "tour_hs"
 ))
