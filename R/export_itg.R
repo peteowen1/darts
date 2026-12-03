@@ -52,6 +52,7 @@ sanitize_for_itg <- function(df) {
 #' @param checkout_curve Optional checkout curve tibble from [fit_checkout_curve()].
 #' @param player_doubles Optional per-double breakdown tibble from [compute_player_doubles()].
 #' @param player_checkouts Optional per-score checkout/setup tibble from [compute_player_checkouts()].
+#' @param wc_winning_double Optional tournament winning-double tibble from [predict_tournament_winning_double()].
 #' @return Invisibly, character vector of written file paths.
 #' @export
 export_itg_parquets <- function(ratings,
@@ -63,7 +64,8 @@ export_itg_parquets <- function(ratings,
                                 visit_profiles = NULL,
                                 checkout_curve = NULL,
                                 player_doubles = NULL,
-                                player_checkouts = NULL) {
+                                player_checkouts = NULL,
+                                wc_winning_double = NULL) {
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
   written <- character()
 
@@ -85,6 +87,7 @@ export_itg_parquets <- function(ratings,
   write_one(matches, "matches_recent.parquet")
   write_one(player_doubles, "player_doubles.parquet")
   write_one(player_checkouts, "player_checkouts.parquet")
+  write_one(wc_winning_double, "wc2027_winning_double.parquet")
 
   cli::cli_alert_success("Exported {length(written)} ITG parquet file(s) to {.path {out_dir}}.")
   invisible(written)

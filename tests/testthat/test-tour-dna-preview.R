@@ -194,4 +194,21 @@ test_that("compute_player_doubles, checkouts, and scoring kernel produce valid p
   expect_true(all(abs(rs - 1.0) < 1e-3))
   expect_equal(kern$career_9darters[kern$player_key == "p_d10"], 1L)
   expect_equal(kern$career_9darters[kern$player_key == "p_d16"], 0L)
+
+  # Winning double & tournament winning double predictors
+  wd <- predict_winning_double("p_d10", "p_d16", p1_win = 0.70, player_doubles = dbl)
+  expect_equal(nrow(wd$doubles), 11L)
+  expect_true(abs(sum(wd$doubles$prob) - 1.0) < 0.01)
+  expect_equal(nrow(wd$color), 2L)
+  expect_true(abs(sum(wd$color$prob) - 1.0) < 0.01)
+
+  sim_mini <- tibble::tibble(
+    player_key = c("p_d10", "p_d16"),
+    player_name = c("P D10", "P D16"),
+    p_Winner = c(0.65, 0.35)
+  )
+  twd <- predict_tournament_winning_double(sim_mini, dbl)
+  expect_equal(nrow(twd), 11L)
+  expect_true(abs(sum(twd$prob) - 1.0) < 0.01)
+  expect_true(all(c("double_bed", "bed_color", "prob", "fair_odds", "top_driver") %in% names(twd)))
 })

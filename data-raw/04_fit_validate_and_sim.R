@@ -491,6 +491,8 @@ ratings_web <- enrich_ratings_dna(
 matches_web <- all_matches |>
   filter(year >= 2025L, tier != "regional" | p1_key %in% draw$player_key | p2_key %in% draw$player_key)
 
+wc_winning_double_web <- predict_tournament_winning_double(wc_sim$summary, player_doubles_web)
+
 written_files <- export_itg_parquets(
   ratings = ratings_web,
   wc_sim = wc_sim,
@@ -501,7 +503,8 @@ written_files <- export_itg_parquets(
   visit_profiles = vm$profiles |> filter(player_key %in% draw$player_key | n_scoring_visits >= 100L),
   checkout_curve = co_curve,
   player_doubles = player_doubles_web,
-  player_checkouts = player_checkouts_web
+  player_checkouts = player_checkouts_web,
+  wc_winning_double = wc_winning_double_web
 )
 
 # 10. Mandatory post-export binary audit (zero int64, zero Inf, zero NaN across every exported parquet!)

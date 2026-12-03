@@ -14,7 +14,8 @@ export_itg_parquets(
   visit_profiles = NULL,
   checkout_curve = NULL,
   player_doubles = NULL,
-  player_checkouts = NULL
+  player_checkouts = NULL,
+  wc_winning_double = NULL
 )
 }
 \arguments{
@@ -37,6 +38,8 @@ export_itg_parquets(
 \item{player_doubles}{Optional per-double breakdown tibble from \code{\link[=compute_player_doubles]{compute_player_doubles()}}.}
 
 \item{player_checkouts}{Optional per-score checkout/setup tibble from \code{\link[=compute_player_checkouts]{compute_player_checkouts()}}.}
+
+\item{wc_winning_double}{Optional tournament winning-double tibble from \code{\link[=predict_tournament_winning_double]{predict_tournament_winning_double()}}.}
 }
 \value{
 Invisibly, character vector of written file paths.

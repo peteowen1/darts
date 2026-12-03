@@ -224,6 +224,7 @@ enrich_ratings_dna <- function(ratings,
       "n_setups", "pct_prime_2dart", "pct_bogey_given_enter", "pct_fav_double",
       "top_comps", "avg_tv_stage", "avg_floor",
       "fav_double_1", "fav_double_2", "fav_double_3", "fav_double_1_share",
+      "p_win_double_red", "double_style",
       "p_visit_180", "p_visit_140", "p_visit_100", "p_visit_60", "p_visit_sub60",
       "pct_ton_plus_co", "career_9darters", "p_9darter_leg"),
     names(r)
@@ -273,7 +274,9 @@ enrich_ratings_dna <- function(ratings,
         fav_double_1 = dplyr::coalesce(fav_double_1, fb1),
         fav_double_2 = dplyr::coalesce(fav_double_2, fb2),
         fav_double_3 = dplyr::coalesce(fav_double_3, fb3),
-        fav_double_1_share = dplyr::coalesce(fav_double_1_share, fb_sh)
+        fav_double_1_share = dplyr::coalesce(fav_double_1_share, fb_sh),
+        p_win_double_red = dplyr::coalesce(p_win_double_red, 0.69),
+        double_style = dplyr::coalesce(double_style, "Balanced Finisher")
       )
 
     kern <- compute_scoring_kernel(visits, legs = legs)
@@ -297,6 +300,8 @@ enrich_ratings_dna <- function(ratings,
     r$fav_double_2 <- "D16"
     r$fav_double_3 <- "D10"
     r$fav_double_1_share <- 0.25
+    r$p_win_double_red <- 0.69
+    r$double_style <- "Balanced Finisher"
     r$p_visit_180 <- 0.045
     r$p_visit_140 <- 0.145
     r$p_visit_100 <- 0.250
