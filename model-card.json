@@ -1,0 +1,14 @@
+{
+  "verse": "darts",
+  "domain": "Darts",
+  "champion_version": "Model v6 (Opp-Adj 3DA + PCG Ridge BT + Finishing CVA + Live Momentum + Format DP)",
+  "market_free": true,
+  "primary_metric": "Betfair Closing 2024-26 LL 0.606 (vs BF 0.607, -0.0003); WC BO7-13 LL 0.528 (vs BF 0.538, -0.010)",
+  "market_benchmark": "Betfair Exchange Pre-Off Closing (n=1,263; WC n=67)",
+  "last_validated_date": "2026-12-04",
+  "frozen_holdout": null,
+  "experiment_log": "docs/research-experiments-log.md",
+  "known_weaknesses": [
+    "European Tour Sunday Finals (+0.0171, n=163; needs Fri/Sat DartConnect scrape)"
+  ]
+}
