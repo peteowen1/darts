@@ -185,49 +185,68 @@ compute_darts_elo <- function(matches,
     womens_series = 0.40, regional = 0.45, other = 0.45
   )
 
-  elo_env <- new.env(hash = TRUE, parent = emptyenv())
-  games_env <- new.env(hash = TRUE, parent = emptyenv())
-  last_env <- new.env(hash = TRUE, parent = emptyenv())
-  name_env <- new.env(hash = TRUE, parent = emptyenv())
-
-  get_elo <- function(key, tier) {
-    val <- elo_env[[key]]
-    if (is.null(val)) {
-      init <- if (tier == "major_tv") 1380 else (tier_elo_init[[tier]] %||% 1300)
-      elo_env[[key]] <- init
-      games_env[[key]] <- 0L
-      val <- init
-    }
-    val
-  }
-
   p1_keys <- df$p1_key; p2_keys <- df$p2_key
   p1_nms <- df$p1_name; p2_nms <- df$p2_name
   s1 <- as.numeric(df$p1_score); s2 <- as.numeric(df$p2_score)
   tiers <- as.character(df$tier); dates <- df$match_date
   is_sets_vec <- if ("is_sets" %in% names(df)) as.logical(df$is_sets) else rep(FALSE, n)
 
+  # Integer-indexed player vectors (bit-for-bit identical to hash env, 5-10x faster)
+  all_keys <- unique(c(p1_keys, p2_keys))
+  n_pl <- length(all_keys)
+  i1_vec <- match(p1_keys, all_keys)
+  i2_vec <- match(p2_keys, all_keys)
+
+  elo_v <- rep(NA_real_, n_pl)
+  games_v <- integer(n_pl)
+  last_d <- rep(NA_real_, n_pl)
+  name_v <- character(n_pl)
+
+  dates_num <- as.numeric(dates)
+  init_by_match <- ifelse(tiers == "major_tv", 1380, unname(tier_elo_init[tiers]))
+  init_by_match[is.na(init_by_match)] <- 1300
+  st_mult_vec <- unname(tier_k_mult[tiers])
+  st_mult_vec[is.na(st_mult_vec)] <- 0.45
+
   pre_e1 <- numeric(n); pre_e2 <- numeric(n); pre_exp1 <- numeric(n)
 
   for (i in seq_len(n)) {
-    k1 <- p1_keys[i]; k2 <- p2_keys[i]; tr <- tiers[i]
-    e1 <- get_elo(k1, tr); e2 <- get_elo(k2, tr)
-    name_env[[k1]] <- p1_nms[i]; name_env[[k2]] <- p2_nms[i]
+    k1 <- i1_vec[i]; k2 <- i2_vec[i]
+    e1 <- elo_v[k1]
+    if (is.na(e1)) {
+      e1 <- init_by_match[i]
+      elo_v[k1] <- e1
+    }
+    e2 <- elo_v[k2]
+    if (is.na(e2)) {
+      e2 <- init_by_match[i]
+      elo_v[k2] <- e2
+    }
+    name_v[k1] <- p1_nms[i]; name_v[k2] <- p2_nms[i]
 
-    d_now <- dates[i]
+    d_now <- dates_num[i]
     if (!is.na(d_now)) {
-      for (kk in c(k1, k2)) {
-        ld <- last_env[[kk]]
-        if (!is.null(ld) && !is.na(ld)) {
-          gap <- as.numeric(d_now - ld)
-          if (gap > 180) {
-            decay <- min(0.15, (gap - 180) / 3650)
-            elo_env[[kk]] <- elo_env[[kk]] * (1 - decay) + 1420 * decay
-          }
+      ld1 <- last_d[k1]
+      if (!is.na(ld1)) {
+        gap1 <- d_now - ld1
+        if (gap1 > 180) {
+          decay1 <- min(0.15, (gap1 - 180) / 3650)
+          e1 <- e1 * (1 - decay1) + 1420 * decay1
+          elo_v[k1] <- e1
         }
-        last_env[[kk]] <- d_now
       }
-      e1 <- elo_env[[k1]]; e2 <- elo_env[[k2]]
+      last_d[k1] <- d_now
+
+      ld2 <- last_d[k2]
+      if (!is.na(ld2)) {
+        gap2 <- d_now - ld2
+        if (gap2 > 180) {
+          decay2 <- min(0.15, (gap2 - 180) / 3650)
+          e2 <- e2 * (1 - decay2) + 1420 * decay2
+          elo_v[k2] <- e2
+        }
+      }
+      last_d[k2] <- d_now
     }
 
     exp1 <- 1 / (1 + 10^((e2 - e1) / elo_scale))
@@ -243,28 +262,25 @@ compute_darts_elo <- function(matches,
     } else {
       min(1.5, 0.70 + 0.045 * total_units)
     }
-    st_mult <- tier_k_mult[[tr]] %||% 0.45
+    st_mult <- st_mult_vec[i]
 
-    g1 <- games_env[[k1]] %||% 0L; g2 <- games_env[[k2]] %||% 0L
+    g1 <- games_v[k1]; g2 <- games_v[k2]
     k1_eff <- k_base * st_mult * len_mult * (if (g1 < 15L) 1.3 else 1.0)
     k2_eff <- k_base * st_mult * len_mult * (if (g2 < 15L) 1.3 else 1.0)
 
     delta <- actual_blend - exp1
-    elo_env[[k1]] <- e1 + k1_eff * delta
-    elo_env[[k2]] <- e2 - k2_eff * delta
-    games_env[[k1]] <- g1 + 1L; games_env[[k2]] <- g2 + 1L
+    elo_v[k1] <- e1 + k1_eff * delta
+    elo_v[k2] <- e2 - k2_eff * delta
+    games_v[k1] <- g1 + 1L; games_v[k2] <- g2 + 1L
   }
 
-  all_keys <- ls(elo_env)
+  ord_keys <- order(all_keys)
   ratings <- tibble::tibble(
-    player_key = all_keys,
-    player_name = vapply(all_keys, function(k) name_env[[k]], character(1)),
-    elo = vapply(all_keys, function(k) elo_env[[k]], numeric(1)),
-    elo_matches = vapply(all_keys, function(k) games_env[[k]], integer(1)),
-    last_match_date = as.Date(vapply(all_keys, function(k) {
-      ld <- last_env[[k]]
-      if (is.null(ld)) NA_real_ else as.numeric(ld)
-    }, numeric(1)), origin = "1970-01-01")
+    player_key = all_keys[ord_keys],
+    player_name = name_v[ord_keys],
+    elo = elo_v[ord_keys],
+    elo_matches = games_v[ord_keys],
+    last_match_date = as.Date(last_d[ord_keys], origin = "1970-01-01")
   ) |>
     dplyr::arrange(dplyr::desc(elo))
 
@@ -810,9 +826,15 @@ predict_match <- function(player1,
   itg2 <- if (nrow(r2) > 0L && !is.na(r2$itg_rating[1])) r2$itg_rating[1] else default_avg
 
   lp0 <- predict_leg_probs(avg1, avg2, bt1, bt2, cva1, cva2, stg1, stg2, maj1, maj2, model = model)
-  msd_base <- if (format == "sets") (model$match_form_sd_sets %||% model$match_form_sd %||% 0) else (model$match_form_sd %||% 0)
+  ft_int <- as.integer(first_to)
+  msd_base <- if (format == "sets") {
+    (model$match_form_sd_sets %||% model$match_form_sd %||% 0) * sqrt(3 / ft_int)^0.35
+  } else {
+    model$match_form_sd %||% 0
+  }
   ep_sc <- model$epistemic_scale %||% 0.85
-  eta_per_3da <- max(0.08, model$b_avg + 0.10 * model$b_bt)
+  eta_sc <- model$eta_scale %||% 1.0
+  eta_per_3da <- max(0.08, model$b_avg + 0.10 * model$b_bt) * eta_sc
   msd_tot <- sqrt(msd_base^2 + (ep_sc * eta_per_3da)^2 * (sd1^2 + sd2^2))
 
   p1 <- prob_match_integrated(

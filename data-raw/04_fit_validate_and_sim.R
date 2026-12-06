@@ -84,7 +84,7 @@ oos_legs_list <- list()
 for (i in seq_along(eval_dates)) {
   d_cut <- eval_dates[i]
   d_end <- if (i < length(eval_dates)) eval_dates[i + 1L] else as.Date("2026-12-01")
-  rat_pre <- estimate_player_ratings(all_matches, match_pbp = match_pbp, as_of_date = d_cut - 1L)
+  rat_pre <- estimate_player_ratings(all_matches, match_pbp = match_pbp, as_of_date = d_cut - 1L, include_elo = FALSE)
 
   m_slice <- all_matches |>
     filter(match_date >= d_cut, match_date < d_end, p1_score != p2_score) |>
@@ -142,7 +142,7 @@ best_msd_legs <- sd_grid[which.min(ll_legs_grid)]
 
 # 4. Retrospective 2026 PDC World Championship Backtest (ZERO LEAKAGE: as-of 2025-12-10!)
 cli_h1("4. Retrospective 2026 PDC World Championship Backtest (as-of 2025-12-10)")
-rat_wc26 <- estimate_player_ratings(all_matches, match_pbp = match_pbp, as_of_date = as.Date("2025-12-10"))
+rat_wc26 <- estimate_player_ratings(all_matches, match_pbp = match_pbp, as_of_date = as.Date("2025-12-10"), include_elo = FALSE)
 wc26_actual <- all_matches |>
   filter(tournament == "pdc-world-championship", year == 2026L) |>
   left_join(rat_wc26 |> select(p1_key = player_key, avg1 = avg_skill, bt1 = bt_theta, cva1 = finishing_cva, stg1 = stage_delta), by = "p1_key") |>
@@ -467,7 +467,8 @@ top150_pro_keys <- ratings_web_base |>
   pull(player_key)
 profile_keys <- unique(c(draw$player_key, top150_pro_keys))
 
-player_doubles_web <- compute_player_doubles(visits_df, player_keys = profile_keys, prior_n = 15)
+all_doubles_web <- compute_player_doubles(visits_df, player_keys = ratings_web_base$player_key, prior_n = 15)
+player_doubles_web <- all_doubles_web |> filter(player_key %in% profile_keys)
 doubles_summary_web <- summarize_fav_doubles(player_doubles_web)
 player_checkouts_web <- compute_player_checkouts(
   visits_df,
@@ -483,7 +484,7 @@ ratings_web <- enrich_ratings_dna(
   ratings_web_base,
   visits = visits_df,
   legs = legs_df,
-  doubles_tbl = compute_player_doubles(visits_df, player_keys = ratings_web_base$player_key, prior_n = 15),
+  doubles_tbl = all_doubles_web,
   n_comps = 3L,
   min_matches_comps = 15L,
   min_setups = 50L

@@ -214,7 +214,7 @@ compute_match_pbp_metrics <- function(visits, legs = NULL, checkout_curve = NULL
       holds = sum(started & won, na.rm = TRUE),
       legs_received = sum(!started, na.rm = TRUE),
       breaks = sum(!started & won, na.rm = TRUE),
-      avg_darts_won = mean(darts_won, na.rm = TRUE),
+      avg_darts_won = if (any(!is.na(darts_won))) mean(darts_won, na.rm = TRUE) else NA_real_,
       n_12_darter = sum(darts_won <= 12, na.rm = TRUE),
       n_15_darter = sum(darts_won <= 15, na.rm = TRUE)
     ), by = .(match_id, player_key)]

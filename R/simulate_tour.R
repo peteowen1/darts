@@ -159,7 +159,7 @@ simulate_knockout_bracket <- function(players,
   }, character(1))
   colnames(reach) <- rd_labels
 
-  col_idx <- seq_len(n_sims)
+  col_offsets <- (seq_len(n_sims) - 1L) * n_pl
   for (rd in seq_len(n_rds)) {
     fmt <- round_formats[round_formats$round == rd, , drop = FALSE][1, ]
     n_m <- nrow(alive) / 2L
@@ -170,28 +170,25 @@ simulate_knockout_bracket <- function(players,
     } else {
       (model$match_form_sd %||% 0.25) * sqrt(6 / max(6, ft))^0.25
     }
-    next_alive <- matrix(0L, nrow = n_m, ncol = n_sims)
+    lut <- build_match_win_lut(
+      b0 = model$b0,
+      match_sd = msd,
+      format = if (is_sets) "sets" else "legs",
+      first_to = ft,
+      first_to_legs = as.integer(fmt$first_to_legs),
+      tiebreak_deciding_set = isTRUE(fmt$tiebreak)
+    )
 
-    for (m in seq_len(n_m)) {
-      p1_idx <- alive[2L * m - 1L, ]
-      p2_idx <- alive[2L * m, ]
-      eta_diff <- eta_mat[cbind(p1_idx, col_idx)] - eta_mat[cbind(p2_idx, col_idx)]
-      if (msd > 0) eta_diff <- eta_diff + stats::rnorm(n_sims, 0, msd)
-      ph1 <- stats::plogis(model$b0 + eta_diff)
-      ph2 <- stats::plogis(model$b0 - eta_diff)
-      pb1 <- pmin(0.60, pmax(0.40, stats::plogis(0.22 * eta_diff)))
-
-      p1_won <- if (is_sets) {
-        sim_match_sets_vec(ph1, ph2, first_to_sets = ft,
-                           first_to_legs = as.integer(fmt$first_to_legs),
-                           p_bull_1 = pb1, tiebreak_deciding_set = isTRUE(fmt$tiebreak))
-      } else {
-        sim_match_legs_vec(ph1, ph2, first_to_legs = ft, p_bull_1 = pb1)
-      }
-      w_idx <- ifelse(p1_won, p1_idx, p2_idx)
-      next_alive[m, ] <- w_idx
-      reach[, rd] <- reach[, rd] + tabulate(w_idx, nbins = n_pl)
-    }
+    odd_rows <- seq.int(1L, 2L * n_m - 1L, by = 2L)
+    p1_mat <- alive[odd_rows, , drop = FALSE]
+    p2_mat <- alive[odd_rows + 1L, , drop = FALSE]
+    off_mat <- rep(col_offsets, each = n_m)
+    eta_diff <- eta_mat[as.integer(p1_mat) + off_mat] - eta_mat[as.integer(p2_mat) + off_mat]
+    p_win <- stats::approx(lut$x, lut$y, xout = eta_diff, rule = 2)$y
+    p1_won <- stats::runif(length(p_win)) < p_win
+    next_alive <- matrix(ifelse(p1_won, as.integer(p1_mat), as.integer(p2_mat)),
+                         nrow = n_m, ncol = n_sims)
+    reach[, rd] <- tabulate(next_alive, nbins = n_pl)
     alive <- next_alive
   }
 
@@ -266,13 +263,16 @@ simulate_premier_league <- function(players,
   msd_reg <- model$match_form_sd %||% 0.25
   msd_po  <- msd_reg * sqrt(6 / playoff_sf_legs)^0.25
   col_idx <- seq_len(n_sims)
+  col_offsets <- (col_idx - 1L) * 8L
 
-  sim_pair <- function(p1_v, p2_v, ft, msd) {
-    ed <- eta_mat[cbind(p1_v, col_idx)] - eta_mat[cbind(p2_v, col_idx)] + stats::rnorm(n_sims, 0, msd)
-    ph1 <- stats::plogis(model$b0 + ed)
-    ph2 <- stats::plogis(model$b0 - ed)
-    pb1 <- pmin(0.60, pmax(0.40, stats::plogis(0.22 * ed)))
-    w1 <- sim_match_legs_vec(ph1, ph2, first_to_legs = ft, p_bull_1 = pb1)
+  lut_reg <- build_match_win_lut(model$b0, msd_reg, format = "legs", first_to = first_to_legs)
+  lut_sf  <- build_match_win_lut(model$b0, msd_po,  format = "legs", first_to = playoff_sf_legs)
+  lut_fin <- build_match_win_lut(model$b0, msd_po,  format = "legs", first_to = playoff_final_legs)
+
+  sim_pair <- function(p1_v, p2_v, lut) {
+    ed <- eta_mat[p1_v + col_offsets] - eta_mat[p2_v + col_offsets]
+    p_w <- stats::approx(lut$x, lut$y, xout = ed, rule = 2)$y
+    w1 <- stats::runif(n_sims) < p_w
     list(win = ifelse(w1, p1_v, p2_v), lose = ifelse(w1, p2_v, p1_v))
   }
 
@@ -282,14 +282,14 @@ simulate_premier_league <- function(players,
   for (nt in seq_len(n_nights)) {
     # Randomize 8-player bracket order each night (approximating balanced PDC rotation)
     perm <- sample.int(8L)
-    qf1 <- sim_pair(rep(perm[1], n_sims), rep(perm[2], n_sims), first_to_legs, msd_reg)
-    qf2 <- sim_pair(rep(perm[3], n_sims), rep(perm[4], n_sims), first_to_legs, msd_reg)
-    qf3 <- sim_pair(rep(perm[5], n_sims), rep(perm[6], n_sims), first_to_legs, msd_reg)
-    qf4 <- sim_pair(rep(perm[7], n_sims), rep(perm[8], n_sims), first_to_legs, msd_reg)
+    qf1 <- sim_pair(rep(perm[1], n_sims), rep(perm[2], n_sims), lut_reg)
+    qf2 <- sim_pair(rep(perm[3], n_sims), rep(perm[4], n_sims), lut_reg)
+    qf3 <- sim_pair(rep(perm[5], n_sims), rep(perm[6], n_sims), lut_reg)
+    qf4 <- sim_pair(rep(perm[7], n_sims), rep(perm[8], n_sims), lut_reg)
 
-    sf1 <- sim_pair(qf1$win, qf2$win, first_to_legs, msd_reg)
-    sf2 <- sim_pair(qf3$win, qf4$win, first_to_legs, msd_reg)
-    fin <- sim_pair(sf1$win, sf2$win, first_to_legs, msd_reg)
+    sf1 <- sim_pair(qf1$win, qf2$win, lut_reg)
+    sf2 <- sim_pair(qf3$win, qf4$win, lut_reg)
+    fin <- sim_pair(sf1$win, sf2$win, lut_reg)
 
     # Award PDC Premier League night points: 2 (SF loser), 3 (Runner-up), 5 (Night Winner)
     pts[cbind(sf1$lose, col_idx)] <- pts[cbind(sf1$lose, col_idx)] + 2
@@ -305,9 +305,9 @@ simulate_premier_league <- function(players,
   s1 <- ord_mat[1L, ]; s2 <- ord_mat[2L, ]; s3 <- ord_mat[3L, ]; s4 <- ord_mat[4L, ]
 
   top4_cnt <- tabulate(c(s1, s2, s3, s4), nbins = 8L)
-  po_sf1 <- sim_pair(s1, s4, playoff_sf_legs, msd_po)
-  po_sf2 <- sim_pair(s2, s3, playoff_sf_legs, msd_po)
-  po_fin <- sim_pair(po_sf1$win, po_sf2$win, playoff_final_legs, msd_po)
+  po_sf1 <- sim_pair(s1, s4, lut_sf)
+  po_sf2 <- sim_pair(s2, s3, lut_sf)
+  po_fin <- sim_pair(po_sf1$win, po_sf2$win, lut_fin)
 
   fin_cnt <- tabulate(c(po_sf1$win, po_sf2$win), nbins = 8L)
   win_cnt <- tabulate(po_fin$win, nbins = 8L)

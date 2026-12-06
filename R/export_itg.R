@@ -16,14 +16,14 @@ sanitize_for_itg <- function(df) {
       col <- as.double(col)
       col[is.nan(col) | is.infinite(col)] <- NA_real_
       df[[nm]] <- col
-    } else if (is.double(col)) {
-      bad <- is.nan(col) | is.infinite(col)
-      if (any(bad)) col[bad] <- NA_real_
-      df[[nm]] <- col
     } else if (inherits(col, "Date")) {
       df[[nm]] <- format(col, "%Y-%m-%d")
     } else if (inherits(col, "POSIXt")) {
       df[[nm]] <- format(col, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+    } else if (is.double(col)) {
+      bad <- is.nan(col) | is.infinite(col)
+      if (any(bad)) col[bad] <- NA_real_
+      df[[nm]] <- col
     }
   }
   df

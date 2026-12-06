@@ -7,6 +7,9 @@ on:
     - cron: "0 6 10-31 12 *"
     - cron: "0 6 1-5 1 *"
 
+permissions:
+  contents: read
+
 concurrency:
   group: refresh-wc2027
   cancel-in-progress: false
@@ -14,14 +17,9 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: data-raw/cache
-          key: darts-cache-v2-${{ github.run_id }}
-          restore-keys: |
-            darts-cache-v2-
       - uses: r-lib/actions/setup-r@v2
         with:
           use-public-rspm: true
@@ -37,7 +35,10 @@ jobs:
           mkdir -p data-raw/cache
           if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
             for f in mastercaller_majors.parquet mastercaller_eurotour.parquet mastercaller_worldseries.parquet dc_matches_raw.parquet dc_pbp_legs.parquet dc_pbp_visits.parquet; do
-              wrangler r2 object get "inthegame-data/darts/_cache/${f}" --file="data-raw/cache/${f}" --remote || true
+              for try in 1 2 3; do
+                wrangler r2 object get "inthegame-data/darts/_cache/${f}" --file="data-raw/cache/${f}" --remote && break
+                sleep $((try * 3))
+              done || true
             done
           fi
       - name: Run full darts refresh & live WC simulation
@@ -59,12 +60,37 @@ jobs:
             echo "::warning::CLOUDFLARE_R2_TOKEN or CLOUDFLARE_ACCOUNT_ID secret is not set; skipping R2 upload."
             exit 0
           fi
+          put_r2() {
+            local key="$1" file="$2" ctype="$3" cc="${4:-}"
+            local attempt
+            for attempt in 1 2 3; do
+              if [ -n "$cc" ]; then
+                wrangler r2 object put "$key" --file="$file" --content-type="$ctype" --cache-control="$cc" --remote && return 0
+              else
+                wrangler r2 object put "$key" --file="$file" --content-type="$ctype" --remote && return 0
+              fi
+              sleep $((attempt * 3))
+            done
+            return 1
+          }
           for f in data-raw/output/itg_r2/*.parquet; do
             bn=$(basename "$f")
-            wrangler r2 object put "inthegame-data/darts/${bn}" --file="$f" --content-type="application/vnd.apache.parquet" --cache-control="public, max-age=300" --remote
+            put_r2 "inthegame-data/darts/${bn}" "$f" "application/vnd.apache.parquet" "public, max-age=300"
           done
           for f in mastercaller_majors.parquet mastercaller_eurotour.parquet mastercaller_worldseries.parquet dc_matches_raw.parquet dc_pbp_legs.parquet dc_pbp_visits.parquet; do
             if [ -f "data-raw/cache/${f}" ]; then
-              wrangler r2 object put "inthegame-data/darts/_cache/${f}" --file="data-raw/cache/${f}" --content-type="application/octet-stream" --remote
+              put_r2 "inthegame-data/darts/_cache/${f}" "data-raw/cache/${f}" "application/octet-stream"
+            fi
+          done
+      - name: Verify uploaded R2 parquets return HTTP 200
+        if: ${{ secrets.CLOUDFLARE_R2_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+        run: |
+          for f in data-raw/output/itg_r2/*.parquet; do
+            bn=$(basename "$f")
+            code=$(curl -sS -o /dev/null -w '%{http_code}' "https://data.inthegame.blog/darts/${bn}")
+            echo "  ${bn}: HTTP ${code}"
+            if [ "$code" != "200" ]; then
+              echo "::error::Uploaded parquet ${bn} returned HTTP ${code}"
+              exit 1
             fi
           done
