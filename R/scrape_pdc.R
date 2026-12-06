@@ -173,7 +173,10 @@ extract_wikitext_player <- function(x) {
       nm <- gsub("\\{\\{[^}]*\\}\\}", "", x)
     }
   }
-  # Strip wiki italics/bold/tags/refs and template params like txt=
+  # Strip <ref>...</ref> footnotes before generic HTML tag stripping so footnote text never leaks
+  nm <- gsub("<ref\\b[^>]*>.*?</ref>", "", nm, ignore.case = TRUE, perl = TRUE)
+  nm <- gsub("<ref\\b[^>]*/>", "", nm, ignore.case = TRUE, perl = TRUE)
+  # Strip wiki italics/bold/tags and template params like txt=
   nm <- gsub("'''|''|<[^>]+>", "", nm)
   nm <- gsub("^\\s*[a-zA-Z0-9_]+\\s*=\\s*", "", nm)
   nm <- gsub("\\s*\\(darts player\\)", "", nm, ignore.case = TRUE)

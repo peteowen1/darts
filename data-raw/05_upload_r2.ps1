@@ -3,15 +3,22 @@ $ErrorActionPreference = "Stop"
 if (-not $env:CLOUDFLARE_ACCOUNT_ID) {
     $env:CLOUDFLARE_ACCOUNT_ID = "293a12bb23f882f48029d3fe35c6ec5a"
 }
-$srcDir = "C:\dev\darts\data-raw\output\itg_r2"
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$srcDir = Join-Path $repoRoot "data-raw\output\itg_r2"
 $files = Get-ChildItem -Path $srcDir -Filter "*.parquet"
+if ($files.Count -eq 0) {
+    throw "No parquet files found in $srcDir"
+}
 Write-Host "Uploading $($files.Count) parquet files to R2 bucket inthegame-data/darts/..."
 foreach ($f in $files) {
     $key = "inthegame-data/darts/$($f.Name)"
     Write-Host "  -> $key ($([math]::Round($f.Length / 1KB, 1)) KB)"
     wrangler r2 object put $key --file="$($f.FullName)" --content-type="application/vnd.apache.parquet" --cache-control="public, max-age=300" --remote
+    if ($LASTEXITCODE -ne 0) {
+        throw "wrangler r2 object put failed for $key (exit code $LASTEXITCODE)"
+    }
 }
-$cacheDir = "C:\dev\darts\data-raw\cache"
+$cacheDir = Join-Path $repoRoot "data-raw\cache"
 $cacheFiles = @(
     "mastercaller_majors.parquet",
     "mastercaller_eurotour.parquet",
@@ -27,6 +34,9 @@ foreach ($cf in $cacheFiles) {
         $key = "inthegame-data/darts/_cache/$cf"
         Write-Host "  -> $key ($([math]::Round((Get-Item $full).Length / 1KB, 1)) KB)"
         wrangler r2 object put $key --file="$full" --content-type="application/octet-stream" --remote
+        if ($LASTEXITCODE -ne 0) {
+            throw "wrangler r2 object put failed for $key (exit code $LASTEXITCODE)"
+        }
     }
 }
 Write-Host "All darts parquets & baseline CI cache uploaded to Cloudflare R2!"

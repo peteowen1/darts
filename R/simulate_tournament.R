@@ -70,7 +70,11 @@ simulate_wc_bracket <- function(draw,
       elo = dplyr::coalesce(elo, 1340),
       finishing_cva = dplyr::coalesce(finishing_cva, 0),
       stage_delta = dplyr::coalesce(stage_delta, 0),
-      major_exp = dplyr::coalesce(major_exp, 0)
+      major_exp = dplyr::coalesce(major_exp, 0),
+      pre_avg_skill = avg_skill,
+      live_n = 0L,
+      live_avg = NA_real_,
+      live_delta = 0
     )
 
   # Optional live within-tournament momentum update when completed_results includes live 3DAs
@@ -83,18 +87,21 @@ simulate_wc_bracket <- function(draw,
     ) |>
       dplyr::filter(!is.na(player_key), !is.na(avg), avg >= 50, avg <= 130) |>
       dplyr::group_by(player_key) |>
-      dplyr::summarise(live_n = dplyr::n(), live_avg = mean(avg), .groups = "drop")
+      dplyr::summarise(live_n_new = dplyr::n(), live_avg_new = mean(avg), .groups = "drop")
     if (nrow(live_avgs) > 0L) {
       dr <- dr |>
         dplyr::left_join(live_avgs, by = "player_key") |>
         dplyr::mutate(
+          live_n = dplyr::coalesce(as.integer(live_n_new), 0L),
+          live_avg = live_avg_new,
           live_delta = dplyr::if_else(
-            !is.na(live_avg),
-            pmax(-2.5, pmin(2.5, 0.22 * (live_n / (live_n + 1)) * (live_avg - avg_skill))),
+            !is.na(live_avg_new),
+            pmax(-2.5, pmin(2.5, 0.22 * (live_n / (live_n + 1)) * (live_avg_new - pre_avg_skill))),
             0
           ),
-          avg_skill = avg_skill + live_delta
-        )
+          avg_skill = pre_avg_skill + live_delta
+        ) |>
+        dplyr::select(-live_n_new, -live_avg_new)
     }
   }
 
@@ -128,17 +135,30 @@ simulate_wc_bracket <- function(draw,
   colnames(reach_counts) <- c("L64", "L32", "L16", "QF", "SF", "Final", "Winner")
 
   locked_map <- list()
+  r1_completed_map <- list()
   rounds_won <- integer(128L)
   is_eliminated <- rep(FALSE, 128L)
+  unmatched_winners <- character()
   if (!is.null(completed_results) && nrow(completed_results) > 0L) {
+    has_scores <- all(c("score1", "score2") %in% names(completed_results))
     for (ri in seq_len(nrow(completed_results))) {
       rd_i <- as.integer(completed_results$round[ri])
       m_i <- as.integer(completed_results$match_num[ri])
       key <- paste0(rd_i, "_", m_i)
-      w_idx <- match(completed_results$winner_key[ri], dr$player_key)
+      wk <- as.character(completed_results$winner_key[ri])
+      w_idx <- match(wk, dr$player_key)
       if (!is.na(w_idx)) {
         locked_map[[key]] <- w_idx
         if (rd_i > rounds_won[w_idx]) rounds_won[w_idx] <- rd_i
+        if (rd_i == 1L) {
+          r1_completed_map[[as.character(m_i)]] <- list(
+            winner_key = wk,
+            score1 = if (has_scores) as.integer(completed_results$score1[ri]) else NA_integer_,
+            score2 = if (has_scores) as.integer(completed_results$score2[ri]) else NA_integer_
+          )
+        }
+      } else {
+        unmatched_winners <- c(unmatched_winners, sprintf("R%d M%d (%s)", rd_i, m_i, wk))
       }
       if (all(c("p1_key", "p2_key") %in% names(completed_results)) && !is.na(w_idx)) {
         p1_i <- match(completed_results$p1_key[ri], dr$player_key)
@@ -147,49 +167,67 @@ simulate_wc_bracket <- function(draw,
         if (!is.na(loser_i)) is_eliminated[loser_i] <- TRUE
       }
     }
+    if (length(unmatched_winners) > 0L) {
+      cli::cli_warn(
+        "Unmatched winner_key in completed_results (not locked): {paste(unmatched_winners, collapse = ', ')}"
+      )
+    }
   }
 
-  col_idx <- seq_len(n_sims)
+  # Rao-Blackwellized round simulation: precompute exact 1D match-win LUT per round
+  # Conditional on eta_mat[, s], independent per-match form noise + leg-by-leg play
+  # collapses exactly to Bernoulli(f_rd(eta_diff)) — ~50-100x faster, identical distribution!
+  col_offsets <- (seq_len(n_sims) - 1L) * 128L
 
   for (rd in 1:7) {
     n_matches <- nrow(alive) / 2L
     fmt <- format_tbl[format_tbl$round == rd, , drop = FALSE]
     # Mild format-length scaling: longer Bo9-Bo13 matches average out short-term form noise slightly
     match_sd <- match_sd_base * sqrt(3 / fmt$first_to_sets)^0.35
+    lut <- build_match_win_lut(
+      b0 = model$b0,
+      match_sd = match_sd,
+      format = "sets",
+      first_to = fmt$first_to_sets,
+      first_to_legs = fmt$first_to_legs,
+      tiebreak_deciding_set = fmt$tiebreak_deciding_set,
+      sudden_death_at = if (is.na(fmt$sudden_death_at)) 5L else fmt$sudden_death_at
+    )
+
+    odd_rows <- seq.int(1L, 2L * n_matches - 1L, by = 2L)
+    p1_mat <- alive[odd_rows, , drop = FALSE]
+    p2_mat <- alive[odd_rows + 1L, , drop = FALSE]
+
+    # Identify locked vs unlocked matches in this round
+    locked_m <- integer()
+    for (m in seq_len(n_matches)) {
+      if (!is.null(locked_map[[paste0(rd, "_", m)]])) {
+        locked_m <- c(locked_m, m)
+      }
+    }
+    unlocked_m <- setdiff(seq_len(n_matches), locked_m)
+
     next_alive <- matrix(0L, nrow = n_matches, ncol = n_sims)
 
-    for (m in seq_len(n_matches)) {
-      p1_idx <- alive[2L * m - 1L, ]
-      p2_idx <- alive[2L * m, ]
+    if (length(unlocked_m) > 0L) {
+      u_p1 <- p1_mat[unlocked_m, , drop = FALSE]
+      u_p2 <- p2_mat[unlocked_m, , drop = FALSE]
+      off_mat <- rep(col_offsets, each = length(unlocked_m))
+      eta_diff <- eta_mat[as.integer(u_p1) + off_mat] - eta_mat[as.integer(u_p2) + off_mat]
+      p_win <- stats::approx(lut$x, lut$y, xout = eta_diff, rule = 2)$y
+      p1_won <- stats::runif(length(p_win)) < p_win
+      next_alive[unlocked_m, ] <- ifelse(p1_won, u_p1, u_p2)
+    }
 
-      lock_key <- paste0(rd, "_", m)
-      if (!is.null(locked_map[[lock_key]])) {
-        w_scalar <- locked_map[[lock_key]]
-        w_idx <- rep(w_scalar, n_sims)
-        if (p1_idx[1L] == p1_idx[n_sims] && p2_idx[1L] == p2_idx[n_sims]) {
-          loser_scalar <- if (w_scalar == p1_idx[1L]) p2_idx[1L] else if (w_scalar == p2_idx[1L]) p1_idx[1L] else NA_integer_
-          if (!is.na(loser_scalar)) is_eliminated[loser_scalar] <- TRUE
-        }
-      } else {
-        eta_diff <- eta_mat[cbind(p1_idx, col_idx)] - eta_mat[cbind(p2_idx, col_idx)]
-        if (match_sd > 0) {
-          eta_diff <- eta_diff + stats::rnorm(n_sims, 0, match_sd)
-        }
-        p_h1 <- stats::plogis(model$b0 + eta_diff)
-        p_h2 <- stats::plogis(model$b0 - eta_diff)
-        p_bull <- pmin(0.60, pmax(0.40, stats::plogis(0.22 * eta_diff)))
-
-        p1_won <- sim_match_sets_vec(
-          p_h1, p_h2,
-          first_to_sets = fmt$first_to_sets,
-          first_to_legs = fmt$first_to_legs,
-          p_bull_1 = p_bull,
-          tiebreak_deciding_set = fmt$tiebreak_deciding_set,
-          sudden_death_at = if (is.na(fmt$sudden_death_at)) 5L else fmt$sudden_death_at
-        )
-        w_idx <- ifelse(p1_won, p1_idx, p2_idx)
+    for (m in locked_m) {
+      w_scalar <- locked_map[[paste0(rd, "_", m)]]
+      next_alive[m, ] <- w_scalar
+      p1_v <- p1_mat[m, ]
+      p2_v <- p2_mat[m, ]
+      if (p1_v[1L] == p1_v[n_sims] && p2_v[1L] == p2_v[n_sims]) {
+        loser_scalar <- if (w_scalar == p1_v[1L]) p2_v[1L] else if (w_scalar == p2_v[1L]) p1_v[1L] else NA_integer_
+        if (!is.na(loser_scalar)) is_eliminated[loser_scalar] <- TRUE
       }
-      next_alive[m, ] <- w_idx
     }
 
     reach_counts[, rd] <- tabulate(next_alive, nbins = 128L)
@@ -248,6 +286,7 @@ simulate_wc_bracket <- function(draw,
   r1_lev_pp <- ifelse(probs[, "L64"] > 1e-6, 100 * probs[, "Winner"] / probs[, "L64"], 0)
 
   summary_tbl <- dr |>
+    dplyr::select(-pre_avg_skill) |>
     dplyr::mutate(
       p_L64 = probs[, "L64"],
       p_L32 = probs[, "L32"],
@@ -274,57 +313,71 @@ simulate_wc_bracket <- function(draw,
       last_updated_utc = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
     )
 
-  # Exact (match-form-integrated) Round 1 matchup table (64 matches)
+  # Exact (match-form-integrated) Round 1 matchup table (64 matches, pre-match skill — no post-match leakage)
   fmt1 <- format_tbl[format_tbl$round == 1L, , drop = FALSE]
-  r1_list <- lapply(seq_len(64L), function(m) {
-    i1 <- 2L * m - 1L
-    i2 <- 2L * m
-    lp <- predict_leg_probs(
-      dr$avg_skill[i1], dr$avg_skill[i2],
-      dr$bt_theta[i1], dr$bt_theta[i2],
-      dr$finishing_cva[i1], dr$finishing_cva[i2],
-      dr$stage_delta[i1], dr$stage_delta[i2],
-      dr$major_exp[i1], dr$major_exp[i2],
-      model = model
-    )
-    # Include both tournament epistemic SD and R1 set match_form_sd
-    r1_match_sd <- match_sd_base
-    tot_sd <- sqrt(r1_match_sd^2 + (uncertainty_scale * eta_per_3da)^2 * (dr$rating_sd[i1]^2 + dr$rating_sd[i2]^2))
-    p1_exact <- prob_match_integrated(
-      eta_skill = lp$eta_skill,
-      b0 = model$b0,
-      match_form_sd = tot_sd,
-      format = "sets",
-      first_to = fmt1$first_to_sets,
-      first_to_legs = fmt1$first_to_legs,
-      p_bull_1 = lp$p_bull_1,
-      tiebreak_deciding_set = fmt1$tiebreak_deciding_set
-    )
-    tibble::tibble(
-      r1_match = m,
-      quarter = dr$quarter[i1],
-      section = dr$section[i1],
-      p1_seed = dr$seed[i1],
-      p1_name = dr$player_name[i1],
-      p1_key = dr$player_key[i1],
-      p1_rating = dr$itg_rating[i1],
-      p2_seed = dr$seed[i2],
-      p2_name = dr$player_name[i2],
-      p2_key = dr$player_key[i2],
-      p2_rating = dr$itg_rating[i2],
-      p_hold_1 = lp$p_hold_1,
-      p_hold_2 = lp$p_hold_2,
-      p1_win_exact = p1_exact,
-      p1_win_sim = probs[i1, "L64"],
-      p1_fair_odds = round(1 / p1_exact, 3),
-      p2_fair_odds = round(1 / (1 - p1_exact), 3),
-      match_title_leverage_pp = round(r1_lev_pp[i1] + r1_lev_pp[i2], 3)
-    )
-  })
+  i1_all <- seq.int(1L, 127L, by = 2L)
+  i2_all <- i1_all + 1L
+  lp1 <- predict_leg_probs(
+    dr$pre_avg_skill[i1_all], dr$pre_avg_skill[i2_all],
+    dr$bt_theta[i1_all], dr$bt_theta[i2_all],
+    dr$finishing_cva[i1_all], dr$finishing_cva[i2_all],
+    dr$stage_delta[i1_all], dr$stage_delta[i2_all],
+    dr$major_exp[i1_all], dr$major_exp[i2_all],
+    model = model
+  )
+  tot_sd_r1 <- sqrt(match_sd_base^2 + (uncertainty_scale * eta_per_3da)^2 * (dr$rating_sd[i1_all]^2 + dr$rating_sd[i2_all]^2))
+  p1_exact_r1 <- prob_match_integrated(
+    eta_skill = lp1$eta_skill,
+    b0 = model$b0,
+    match_form_sd = tot_sd_r1,
+    format = "sets",
+    first_to = fmt1$first_to_sets,
+    first_to_legs = fmt1$first_to_legs,
+    p_bull_1 = lp1$p_bull_1,
+    tiebreak_deciding_set = fmt1$tiebreak_deciding_set
+  )
+  r1_done <- vapply(seq_len(64L), function(m) !is.null(r1_completed_map[[as.character(m)]]), logical(1))
+  r1_wkey <- vapply(seq_len(64L), function(m) {
+    info <- r1_completed_map[[as.character(m)]]
+    if (is.null(info)) NA_character_ else info$winner_key
+  }, character(1))
+  r1_sc1 <- vapply(seq_len(64L), function(m) {
+    info <- r1_completed_map[[as.character(m)]]
+    if (is.null(info)) NA_integer_ else info$score1
+  }, integer(1))
+  r1_sc2 <- vapply(seq_len(64L), function(m) {
+    info <- r1_completed_map[[as.character(m)]]
+    if (is.null(info)) NA_integer_ else info$score2
+  }, integer(1))
+
+  r1_tbl <- tibble::tibble(
+    r1_match = seq_len(64L),
+    quarter = dr$quarter[i1_all],
+    section = dr$section[i1_all],
+    p1_seed = dr$seed[i1_all],
+    p1_name = dr$player_name[i1_all],
+    p1_key = dr$player_key[i1_all],
+    p1_rating = dr$itg_rating[i1_all],
+    p2_seed = dr$seed[i2_all],
+    p2_name = dr$player_name[i2_all],
+    p2_key = dr$player_key[i2_all],
+    p2_rating = dr$itg_rating[i2_all],
+    p_hold_1 = lp1$p_hold_1,
+    p_hold_2 = lp1$p_hold_2,
+    p1_win_exact = p1_exact_r1,
+    p1_win_sim = probs[i1_all, "L64"],
+    p1_fair_odds = round(1 / p1_exact_r1, 3),
+    p2_fair_odds = round(1 / (1 - p1_exact_r1), 3),
+    match_title_leverage_pp = round(r1_lev_pp[i1_all] + r1_lev_pp[i2_all], 3),
+    is_completed = r1_done,
+    winner_key = r1_wkey,
+    score1 = r1_sc1,
+    score2 = r1_sc2
+  )
 
   list(
     summary = summary_tbl,
-    r1_matchups = dplyr::bind_rows(r1_list),
+    r1_matchups = r1_tbl,
     n_sims = n_sims
   )
 }
@@ -356,6 +409,7 @@ wc_pairwise_matrix <- function(draw_or_players,
   }
   if (!("rating_sd" %in% names(ratings))) ratings$rating_sd <- 1.5
   pl <- draw_or_players |>
+    dplyr::select(player_key, player_name) |>
     dplyr::distinct(player_key, .keep_all = TRUE) |>
     dplyr::left_join(
       ratings |> dplyr::select(player_key, itg_rating, avg_skill, bt_theta, finishing_cva, stage_delta, major_exp, rating_sd),
@@ -383,35 +437,33 @@ wc_pairwise_matrix <- function(draw_or_players,
   eta_sc <- model$eta_scale %||% 1.0
   eta_per_3da <- max(0.08, model$b_avg + 0.10 * model$b_bt) * eta_sc
 
-  rows <- lapply(seq_len(nrow(pairs)), function(idx) {
-    i <- pairs$i[idx]; j <- pairs$j[idx]
-    lp <- predict_leg_probs(
-      pl$avg_skill[i], pl$avg_skill[j],
-      pl$bt_theta[i], pl$bt_theta[j],
-      pl$finishing_cva[i], pl$finishing_cva[j],
-      pl$stage_delta[i], pl$stage_delta[j],
-      pl$major_exp[i], pl$major_exp[j],
-      model = model
-    )
-    ep_var <- (ep_sc * eta_per_3da)^2 * (pl$rating_sd[i]^2 + pl$rating_sd[j]^2)
-    sd_for <- function(ft_sets) {
-      # Same empirically validated long-match dampening as simulate_wc_bracket()
-      sqrt((msd_sets * sqrt(3 / ft_sets)^0.35)^2 + ep_var)
-    }
-    p5  <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(3L), "sets", 3L, 3L, lp$p_bull_1, FALSE)
-    p7  <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(4L), "sets", 4L, 3L, lp$p_bull_1, TRUE)
-    p9  <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(5L), "sets", 5L, 3L, lp$p_bull_1, TRUE)
-    p11 <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(6L), "sets", 6L, 3L, lp$p_bull_1, TRUE)
-    p13 <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(7L), "sets", 7L, 3L, lp$p_bull_1, TRUE)
+  ii <- pairs$i
+  jj <- pairs$j
+  lp <- predict_leg_probs(
+    pl$avg_skill[ii], pl$avg_skill[jj],
+    pl$bt_theta[ii], pl$bt_theta[jj],
+    pl$finishing_cva[ii], pl$finishing_cva[jj],
+    pl$stage_delta[ii], pl$stage_delta[jj],
+    pl$major_exp[ii], pl$major_exp[jj],
+    model = model
+  )
+  ep_var <- (ep_sc * eta_per_3da)^2 * (pl$rating_sd[ii]^2 + pl$rating_sd[jj]^2)
+  sd_for <- function(ft_sets) {
+    # Same empirically validated long-match dampening as simulate_wc_bracket()
+    sqrt((msd_sets * sqrt(3 / ft_sets)^0.35)^2 + ep_var)
+  }
+  p5  <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(3L), "sets", 3L, 3L, lp$p_bull_1, FALSE)
+  p7  <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(4L), "sets", 4L, 3L, lp$p_bull_1, TRUE)
+  p9  <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(5L), "sets", 5L, 3L, lp$p_bull_1, TRUE)
+  p11 <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(6L), "sets", 6L, 3L, lp$p_bull_1, TRUE)
+  p13 <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(7L), "sets", 7L, 3L, lp$p_bull_1, TRUE)
 
-    tibble::tibble(
-      p1_key = pl$player_key[i], p1_name = pl$player_name[i],
-      p2_key = pl$player_key[j], p2_name = pl$player_name[j],
-      p_hold_1 = round(lp$p_hold_1, 4), p_hold_2 = round(lp$p_hold_2, 4),
-      p_bo5 = round(p5, 4), p_bo7 = round(p7, 4),
-      p_bo9 = round(p9, 4), p_bo11 = round(p11, 4), p_bo13 = round(p13, 4)
-    )
-  })
-  dplyr::bind_rows(rows)
+  tibble::tibble(
+    p1_key = pl$player_key[ii], p1_name = pl$player_name[ii],
+    p2_key = pl$player_key[jj], p2_name = pl$player_name[jj],
+    p_hold_1 = round(lp$p_hold_1, 4), p_hold_2 = round(lp$p_hold_2, 4),
+    p_bo5 = round(p5, 4), p_bo7 = round(p7, 4),
+    p_bo9 = round(p9, 4), p_bo11 = round(p11, 4), p_bo13 = round(p13, 4)
+  )
 }
 

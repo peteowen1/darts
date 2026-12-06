@@ -35,34 +35,45 @@ prob_set_exact <- function(p_hold_1,
                            tiebreak = FALSE,
                            sudden_death_at = 5L,
                            p_bull_1 = 0.5) {
+  n_vec <- max(length(p_hold_1), length(p_hold_2), length(p_bull_1))
+  if (length(p_hold_1) != n_vec) p_hold_1 <- rep_len(p_hold_1, n_vec)
+  if (length(p_hold_2) != n_vec) p_hold_2 <- rep_len(p_hold_2, n_vec)
+  if (length(p_bull_1) != n_vec) p_bull_1 <- rep_len(p_bull_1, n_vec)
+
   p1_on_throw <- p_hold_1
   p1_on_break <- 1 - p_hold_2
   n <- as.integer(first_to_legs)
+  one_v <- rep(1, n_vec)
+  zero_v <- numeric(n_vec)
 
   if (!tiebreak) {
-    # DP table dp[l1 + 1, l2 + 1] = P(P1 wins from state (l1, l2))
-    dp <- matrix(0, nrow = n + 1L, ncol = n + 1L)
-    dp[n + 1L, 1:n] <- 1
-    dp[1:n, n + 1L] <- 0
+    # Vectorized DP: dp[[l1 * stride + l2 + 1L]] = P(P1 wins from state (l1, l2))
+    stride <- n + 1L
+    dp <- vector("list", stride * stride)
+    for (l2 in 0:(n - 1L)) dp[[n * stride + l2 + 1L]] <- one_v
+    for (l1 in 0:(n - 1L)) dp[[l1 * stride + n + 1L]] <- zero_v
 
     for (l1 in (n - 1L):0L) {
       for (l2 in (n - 1L):0L) {
         p1_serves <- ((l1 + l2) %% 2L == 0L) == p1_starts
         p <- if (p1_serves) p1_on_throw else p1_on_break
-        dp[l1 + 1L, l2 + 1L] <- p * dp[l1 + 2L, l2 + 1L] + (1 - p) * dp[l1 + 1L, l2 + 2L]
+        dp[[l1 * stride + l2 + 1L]] <-
+          p * dp[[(l1 + 1L) * stride + l2 + 1L]] +
+          (1 - p) * dp[[l1 * stride + (l2 + 1L) + 1L]]
       }
     }
-    return(dp[1L, 1L])
+    return(dp[[1L]])
   }
 
   # Tie-break deciding set: win by 2 clear legs, sudden death at (sd, sd)
   sd <- as.integer(sudden_death_at)
   max_l <- sd + 1L
-  dp <- matrix(NA_real_, nrow = max_l + 1L, ncol = max_l + 1L)
+  stride <- max_l + 1L
+  dp <- vector("list", stride * stride)
 
   # Terminal states & sudden death at (sd, sd)
   p_sd <- p_bull_1 * p1_on_throw + (1 - p_bull_1) * p1_on_break
-  dp[sd + 1L, sd + 1L] <- p_sd
+  dp[[sd * stride + sd + 1L]] <- p_sd
 
   # Fill backward by total legs played k = l1 + l2
   for (k in (2L * sd - 1L):0L) {
@@ -72,22 +83,22 @@ prob_set_exact <- function(p_hold_1,
       l2 <- k - l1
       # Check if already terminal
       if (l1 >= n && (l1 - l2) >= 2L) {
-        dp[l1 + 1L, l2 + 1L] <- 1
+        dp[[l1 * stride + l2 + 1L]] <- one_v
         next
       }
       if (l2 >= n && (l2 - l1) >= 2L) {
-        dp[l1 + 1L, l2 + 1L] <- 0
+        dp[[l1 * stride + l2 + 1L]] <- zero_v
         next
       }
       # Next states
-      v_win <- if ((l1 + 1L) >= n && ((l1 + 1L) - l2) >= 2L) 1 else dp[l1 + 2L, l2 + 1L]
-      v_los <- if ((l2 + 1L) >= n && ((l2 + 1L) - l1) >= 2L) 0 else dp[l1 + 1L, l2 + 2L]
+      v_win <- if ((l1 + 1L) >= n && ((l1 + 1L) - l2) >= 2L) one_v else dp[[(l1 + 1L) * stride + l2 + 1L]]
+      v_los <- if ((l2 + 1L) >= n && ((l2 + 1L) - l1) >= 2L) zero_v else dp[[l1 * stride + (l2 + 1L) + 1L]]
       p1_serves <- (k %% 2L == 0L) == p1_starts
       p <- if (p1_serves) p1_on_throw else p1_on_break
-      dp[l1 + 1L, l2 + 1L] <- p * v_win + (1 - p) * v_los
+      dp[[l1 * stride + l2 + 1L]] <- p * v_win + (1 - p) * v_los
     }
   }
-  dp[1L, 1L]
+  dp[[1L]]
 }
 
 #' Exact probability Player 1 wins a leg-format match (with bull-off)
@@ -149,10 +160,16 @@ prob_match_sets_exact <- function(p_hold_1,
     q_dec_p2 <- q_p2_starts
   }
 
+  n_vec <- max(length(p_hold_1), length(p_hold_2), length(p_bull_1))
+  if (length(p_bull_1) != n_vec) p_bull_1 <- rep_len(p_bull_1, n_vec)
+  one_v <- rep(1, n_vec)
+  zero_v <- numeric(n_vec)
+  stride <- S + 1L
+
   solve_given_starter <- function(p1_starts_match) {
-    dp <- matrix(0, nrow = S + 1L, ncol = S + 1L)
-    dp[S + 1L, 1:S] <- 1
-    dp[1:S, S + 1L] <- 0
+    dp <- vector("list", stride * stride)
+    for (s2 in 0:(S - 1L)) dp[[S * stride + s2 + 1L]] <- one_v
+    for (s1 in 0:(S - 1L)) dp[[s1 * stride + S + 1L]] <- zero_v
     for (s1 in (S - 1L):0L) {
       for (s2 in (S - 1L):0L) {
         p1_starts_set <- ((s1 + s2) %% 2L == 0L) == p1_starts_match
@@ -162,10 +179,12 @@ prob_match_sets_exact <- function(p_hold_1,
         } else {
           if (p1_starts_set) q_p1_starts else q_p2_starts
         }
-        dp[s1 + 1L, s2 + 1L] <- q * dp[s1 + 2L, s2 + 1L] + (1 - q) * dp[s1 + 1L, s2 + 2L]
+        dp[[s1 * stride + s2 + 1L]] <-
+          q * dp[[(s1 + 1L) * stride + s2 + 1L]] +
+          (1 - q) * dp[[s1 * stride + (s2 + 1L) + 1L]]
       }
     }
-    dp[1L, 1L]
+    dp[[1L]]
   }
 
   p_bull_1 * solve_given_starter(TRUE) + (1 - p_bull_1) * solve_given_starter(FALSE)
@@ -231,11 +250,11 @@ sim_match_sets_vec <- function(p_hold_1,
       is_sd <- dec_now & (l1[in_set] == sd) & (l2[in_set] == sd)
 
       reg_serves <- if ((leg_num %% 2L) == 1L) p1_starts_set[in_set] else !p1_starts_set[in_set]
-      p1_serves <- ifelse(
-        is_sd,
-        stats::runif(length(in_set)) < p_bull_1[idx],
-        reg_serves
-      )
+      p1_serves <- reg_serves
+      if (any(is_sd)) {
+        sd_pos <- which(is_sd)
+        p1_serves[sd_pos] <- stats::runif(length(sd_pos)) < p_bull_1[idx[sd_pos]]
+      }
       p_leg <- ifelse(p1_serves, p_hold_1[idx], p1_break[idx])
       p1_win_leg <- stats::runif(length(in_set)) < p_leg
 
@@ -299,7 +318,14 @@ prob_match_integrated <- function(eta_skill,
                                   tiebreak_deciding_set = TRUE,
                                   sudden_death_at = 5L) {
   format <- match.arg(format)
-  eval_at <- function(e) {
+  n_vec <- max(length(eta_skill), length(p_bull_1),
+               if (is.null(match_form_sd)) 1L else length(match_form_sd))
+  eta_v <- rep_len(as.numeric(eta_skill), n_vec)
+  pb_v <- rep_len(as.numeric(p_bull_1), n_vec)
+  msd_v <- if (is.null(match_form_sd)) numeric(n_vec) else rep_len(as.numeric(match_form_sd), n_vec)
+  msd_v[is.na(msd_v) | msd_v < 0] <- 0
+
+  eval_vec <- function(e, pb) {
     ph1 <- stats::plogis(b0 + e)
     ph2 <- stats::plogis(b0 - e)
     if (format == "sets") {
@@ -307,17 +333,17 @@ prob_match_integrated <- function(eta_skill,
         ph1, ph2,
         first_to_sets = first_to,
         first_to_legs = first_to_legs,
-        p_bull_1 = p_bull_1,
+        p_bull_1 = pb,
         tiebreak_deciding_set = tiebreak_deciding_set,
         sudden_death_at = sudden_death_at
       )
     } else {
-      prob_match_legs_exact(ph1, ph2, first_to_legs = first_to, p_bull_1 = p_bull_1)
+      prob_match_legs_exact(ph1, ph2, first_to_legs = first_to, p_bull_1 = pb)
     }
   }
 
-  if (is.null(match_form_sd) || is.na(match_form_sd) || match_form_sd <= 0) {
-    return(eval_at(eta_skill))
+  if (all(msd_v == 0)) {
+    return(eval_vec(eta_v, pb_v))
   }
 
   # 7-point physicist's Gauss-Hermite nodes/weights transformed to standard Normal N(0,1)
@@ -327,7 +353,70 @@ prob_match_integrated <- function(eta_skill,
             0.2401231786, 0.0307571240, 0.0005482689)
   gh_w <- gh_w / sum(gh_w)
 
-  sum(gh_w * vapply(eta_skill + match_form_sd * gh_z, eval_at, numeric(1)))
+  e_all <- rep(eta_v, times = 7L) + rep(msd_v, times = 7L) * rep(gh_z, each = n_vec)
+  pb_all <- rep(pb_v, times = 7L)
+  vals <- eval_vec(e_all, pb_all)
+  as.numeric(matrix(vals, nrow = n_vec, ncol = 7L) %*% gh_w)
+}
+
+#' Build a fast 1D Rao-Blackwellized match-win probability lookup table
+#'
+#' Precomputes exact `P(P1 wins | eta_diff)` integrated over match-day form
+#' noise `N(0, match_sd^2)` with bull-off advantage evaluated at each shocked
+#' leg-logit state, using exact K-point Gauss-Hermite quadrature (Golub-Welsch).
+#'
+#' @keywords internal
+build_match_win_lut <- function(b0,
+                                match_sd = 0,
+                                format = c("sets", "legs"),
+                                first_to = 3L,
+                                first_to_legs = 3L,
+                                tiebreak_deciding_set = TRUE,
+                                sudden_death_at = 5L,
+                                bull_slope = 0.22,
+                                grid_lim = 6.0,
+                                n_grid = 401L,
+                                gh_k = 11L) {
+  format <- match.arg(format)
+  eta_grid <- seq(-grid_lim, grid_lim, length.out = as.integer(n_grid))
+  msd <- if (is.null(match_sd) || is.na(match_sd) || match_sd <= 0) 0 else as.numeric(match_sd)
+
+  if (msd == 0) {
+    gh_z <- 0
+    gh_w <- 1
+    K <- 1L
+  } else {
+    K <- as.integer(gh_k)
+    J <- matrix(0, nrow = K, ncol = K)
+    off <- sqrt(seq_len(K - 1L))
+    J[cbind(seq_len(K - 1L), seq_len(K - 1L) + 1L)] <- off
+    J[cbind(seq_len(K - 1L) + 1L, seq_len(K - 1L))] <- off
+    eg <- eigen(J, symmetric = TRUE)
+    gh_z <- eg$values
+    gh_w <- eg$vectors[1L, ]^2
+    gh_w <- gh_w / sum(gh_w)
+  }
+
+  e_all <- rep(eta_grid, times = K) + msd * rep(gh_z, each = length(eta_grid))
+  ph1 <- stats::plogis(b0 + e_all)
+  ph2 <- stats::plogis(b0 - e_all)
+  pb1 <- pmin(0.60, pmax(0.40, stats::plogis(bull_slope * e_all)))
+
+  vals <- if (format == "sets") {
+    prob_match_sets_exact(
+      ph1, ph2,
+      first_to_sets = as.integer(first_to),
+      first_to_legs = as.integer(first_to_legs),
+      p_bull_1 = pb1,
+      tiebreak_deciding_set = isTRUE(tiebreak_deciding_set),
+      sudden_death_at = if (is.na(sudden_death_at)) 5L else as.integer(sudden_death_at)
+    )
+  } else {
+    prob_match_legs_exact(ph1, ph2, first_to_legs = as.integer(first_to), p_bull_1 = pb1)
+  }
+
+  p_grid <- as.numeric(matrix(vals, nrow = length(eta_grid), ncol = K) %*% gh_w)
+  list(x = eta_grid, y = p_grid)
 }
 
 #' Exact live in-match win probability from any mid-match scoreline

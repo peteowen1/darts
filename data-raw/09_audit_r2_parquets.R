@@ -1,5 +1,5 @@
 # 09_audit_r2_parquets.R
-# Exhaustive data-integrity audit of ALL 8 live public Cloudflare R2 parquets:
+# Exhaustive data-integrity audit of ALL 11 live public Cloudflare R2 parquets:
 #   - Schema, row counts, zero int64/Inf/NaN checks
 #   - Column-level NA rates & numeric min/p05/median/p95/max ranges
 #   - Probability conservation & monotonicity (sum(p_Winner)=1, sum(p_L64)=64, p_L64>=p_L32>=...)
@@ -11,7 +11,8 @@ library(arrow)
 library(dplyr)
 library(cli)
 
-base_url <- "https://pub-ee4bf5b599a047f9ac2b9facc1587008.r2.dev/darts/"
+base_url <- Sys.getenv("DARTS_R2_BASE_URL", unset = "https://data.inthegame.blog/darts/")
+if (!endsWith(base_url, "/")) base_url <- paste0(base_url, "/")
 files <- c(
   "ratings.parquet",
   "wc2027_simulation.parquet",
@@ -20,10 +21,13 @@ files <- c(
   "wc2027_pairwise.parquet",
   "player_visit_profiles.parquet",
   "checkout_curve.parquet",
-  "matches_recent.parquet"
+  "matches_recent.parquet",
+  "player_doubles.parquet",
+  "player_checkouts.parquet",
+  "wc2027_winning_double.parquet"
 )
 
-cli_h1("1. Loading ALL 8 live public R2 parquets & checking schemas / int64 / Inf / NaN")
+cli_h1("1. Loading ALL {length(files)} live public R2 parquets & checking schemas / int64 / Inf / NaN")
 dfs <- list()
 for (f in files) {
   tab <- read_parquet(paste0(base_url, f), as_data_frame = FALSE)
@@ -79,9 +83,18 @@ cat(sprintf("Pairwise rows=%d (expected 64*63/2 = 2016) | NA probs=%d | out-of-(
             sum(is.na(pw$p_bo5) | is.na(pw$p_bo13)),
             sum(pw$p_bo5 <= 0 | pw$p_bo5 >= 1 | pw$p_bo13 <= 0 | pw$p_bo13 >= 1)))
 bogeys <- c(169, 168, 166, 165, 163, 162, 159)
-cat(sprintf("Checkout curve rows=%d (scores %d..%d) | Bogey scores max prob=%.4f (exp 0)\n",
+cc_prob_col <- if ("exp_checkout_prob" %in% names(cc)) "exp_checkout_prob" else "checkout_prob"
+bogey_rows <- cc[cc$score_before %in% bogeys, , drop = FALSE]
+bogey_max <- if (nrow(bogey_rows) > 0L) max(bogey_rows[[cc_prob_col]], na.rm = TRUE) else 0
+cat(sprintf("Checkout curve rows=%d (scores %d..%d) | Bogey rows=%d, max prob=%.4f (exp 0)\n",
             nrow(cc), min(cc$score_before), max(cc$score_before),
-            max(cc$checkout_prob[cc$score_before %in% bogeys])))
+            nrow(bogey_rows), bogey_max))
+wd <- dfs[["wc2027_winning_double.parquet"]]
+pd <- dfs[["player_doubles.parquet"]]
+pc <- dfs[["player_checkouts.parquet"]]
+cat(sprintf("Winning double rows=%d (sum p=%.4f) | player_doubles=%d rows | player_checkouts=%d rows\n",
+            nrow(wd), if ("prob" %in% names(wd)) sum(wd$prob, na.rm = TRUE) else NA_real_,
+            nrow(pd), nrow(pc)))
 cat(sprintf("matches_recent rows=%d | Date range: %s to %s | Tiers:\n",
             nrow(mr), min(mr$match_date), max(mr$match_date)))
 print(mr |> count(tier, sort = TRUE))

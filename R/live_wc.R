@@ -43,12 +43,12 @@ parse_wc_live_wikitext <- function(wikitext) {
     winner_name = character(), winner_key = character()
   )
 
-  # Sections 1..8 hold Rounds 1..4 (8, 4, 2, 1 matches per section)
-  sec_matches <- gregexpr("===\\s*Section\\s+([1-8])\\s*===", wikitext, perl = TRUE)[[1]]
+  # Sections 1..8 hold Rounds 1..4 (8, 4, 2, 1 matches per section); accept ==, ===, or ==== headers
+  sec_matches <- gregexpr("={2,4}\\s*Section\\s+([1-8])\\s*={2,4}", wikitext, perl = TRUE)[[1]]
   if (length(sec_matches) < 8L || sec_matches[1] == -1L) return(empty_res)
 
   starts <- as.integer(sec_matches)
-  fin_pos <- regexpr("===\\s*Finals\\s*===", wikitext, perl = TRUE)
+  fin_pos <- regexpr("={2,4}\\s*Finals\\s*={2,4}", wikitext, perl = TRUE)
   last_end <- if (fin_pos > 0L && fin_pos > starts[8L]) fin_pos - 1L else nchar(wikitext)
   ends <- c(starts[-1] - 1L, last_end)
 
@@ -69,10 +69,13 @@ parse_wc_live_wikitext <- function(wikitext) {
       raw_t2 <- get_val("team", idx2)
       raw_s1 <- get_val("score", idx1)
       raw_s2 <- get_val("score", idx2)
-      # Only treat strictly numeric score cells (e.g. "3" or "'''3'''") as completed scores
+      # Accept strictly numeric completed scores (e.g. "3" or "'''3'''") OR walkovers ("w/o")
       clean_s1 <- gsub("'''|''|\\s+", "", raw_s1)
       clean_s2 <- gsub("'''|''|\\s+", "", raw_s2)
-      if (!grepl("^\\d{1,2}$", clean_s1) || !grepl("^\\d{1,2}$", clean_s2)) next
+      is_wo1 <- grepl("^w/?o\\.?$", clean_s1, ignore.case = TRUE)
+      is_wo2 <- grepl("^w/?o\\.?$", clean_s2, ignore.case = TRUE)
+      is_num <- grepl("^\\d{1,2}$", clean_s1) && grepl("^\\d{1,2}$", clean_s2)
+      if (!is_num && !xor(is_wo1, is_wo2)) next
 
       extract_avg <- function(raw_cell) {
         # Handles {{#invoke:DartsRankings|PDCFlag|Player|avg=101.54}} and legacy ''101.54'' / (101.54)
@@ -87,12 +90,22 @@ parse_wc_live_wikitext <- function(wikitext) {
       t2 <- extract_wikitext_player(raw_t2)
       a1 <- extract_avg(raw_t1)
       a2 <- extract_avg(raw_t2)
-      s1 <- as.integer(clean_s1)
-      s2 <- as.integer(clean_s2)
 
-      if (!is.na(t1) && !is.na(t2) && !is.na(s1) && !is.na(s2) &&
-          max(s1, s2) >= req_sets && s1 != s2) {
-        w_nm <- if (s1 > s2) t1 else t2
+      if (is_num) {
+        s1 <- as.integer(clean_s1)
+        s2 <- as.integer(clean_s2)
+        valid_res <- !is.na(t1) && !is.na(t2) && !is.na(s1) && !is.na(s2) &&
+          max(s1, s2) >= req_sets && s1 != s2
+        w_nm <- if (valid_res) (if (s1 > s2) t1 else t2) else NA_character_
+      } else {
+        # Walkover: winner has w/o, opponent withdrew
+        s1 <- if (is_wo1) as.integer(req_sets) else 0L
+        s2 <- if (is_wo2) as.integer(req_sets) else 0L
+        valid_res <- !is.na(t1) && !is.na(t2)
+        w_nm <- if (valid_res) (if (is_wo1) t1 else t2) else NA_character_
+      }
+
+      if (valid_res) {
         rows[[length(rows) + 1L]] <<- tibble::tibble(
           round = as.integer(global_rd),
           match_num = as.integer(match_offset + m),

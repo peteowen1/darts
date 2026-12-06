@@ -481,7 +481,11 @@ sim_match_visits <- function(player1,
       dec_now <- is_dec[in_set]
       is_sd <- dec_now & (l1[in_set] == sd) & (l2[in_set] == sd)
       reg_s <- if ((leg_num %% 2L) == 1L) p1_starts_set[in_set] else !p1_starts_set[in_set]
-      p1_serves <- ifelse(is_sd, stats::runif(length(in_set)) < p_bull_1, reg_s)
+      p1_serves <- reg_s
+      if (any(is_sd)) {
+        sd_pos <- which(is_sd)
+        p1_serves[sd_pos] <- stats::runif(length(sd_pos)) < p_bull_1
+      }
 
       k_now <- length(in_set)
       draw_idx <- sample.int(pool_n, k_now, replace = TRUE)

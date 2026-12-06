@@ -36,10 +36,11 @@ pdc_players <- pdc_fetch_participants(max_pages = 8L, delay = 0.1)
 write_parquet(pdc_players, file.path(cache_dir, "pdc_participants.parquet"))
 cli_alert_success("Saved {nrow(pdc_players)} official PDC participant profiles.")
 
-# 4. Mastercaller PDC TV Majors (2022-2026)
-cli_h1("4. Scraping Mastercaller PDC TV Majors (2022-2026)")
+# 4. Mastercaller PDC TV Majors (2022 through next calendar edition year for Dec-Jan WC)
+max_mc_yr <- as.integer(format(Sys.Date(), "%Y")) + 1L
+cli_h1("4. Scraping Mastercaller PDC TV Majors (2022-{max_mc_yr})")
 slugs <- names(mc_pdc_major_slugs())
-years <- 2022:2026
+years <- 2022:max_mc_yr
 mc_list <- list()
 for (sl in slugs) {
   for (yr in years) {
