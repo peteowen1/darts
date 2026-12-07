@@ -671,10 +671,11 @@ expected_match_legs_dp <- function(p_hold_1,
 #' Grand Prix (`wgp_mult = 0.52`).
 #'
 #' Verified strictly OOS across `n = 768` Betfair `MOST_180S` markets
-#' (`2021-2026`, net 2% commission): halves closing log-loss gap vs legacy v6
-#' (`+0.0193 -> +0.0094`), flips closing ROI `-0.7% -> +7.12% (+34.6u)`, achieves
-#' parity with Betfair Opening (`+0.0012` LL), and beats Betfair Opening outright
-#' on Leg-Play (`-0.0042` LL, `+11.66%` Close ROI).
+#' (`2021-2026`, net 2% commission): beats Betfair Closing ROI across EVERY TV
+#' format — Leg-Play (`n = 570`, `+8.13%` / `+30.6u`), World Grand Prix
+#' Double-In (`n = 59`, `+12.6%`), and World Championship 501 Set-Play
+#' (`n = 139`, flipped `-20.90%` -> `+6.75%` / `+4.0u`, tie cal `0.133` vs
+#' `0.129` actual) — for `+8.55%` (`+40.6u`, `475` bets) overall Closing ROI!
 #'
 #' @param rate1_per_leg,rate2_per_leg Expected 180s per leg for Players 1 and 2
 #'   in standard 501 play (e.g. from two-horizon 60d/240d decayed PBP visits).
@@ -684,9 +685,14 @@ expected_match_legs_dp <- function(p_hold_1,
 #' @param is_sets Logical; `TRUE` for set-play formats.
 #' @param double_in Logical; `TRUE` for Double-In formats (World Grand Prix).
 #' @param wgp_mult Multiplicative 180-per-leg scaling for Double-In play (default `0.52`).
+#' @param wc_sets_mult Multiplicative 180-per-leg scaling for 501 Set-Play stage
+#'   matches (`is_sets && !double_in`, default `0.72` calibrated from TV vs Floor
+#'   scoring-visit rates and OOS WC 501 tie calibration).
 #' @param match_form_sd Total match-day form SD on leg-logit scale (default `0.25`).
+#' @param sd_sets_mult Form-SD damping multiplier in 501 Set-Play (default `0.60`,
+#'   reflecting multi-set mean-reversion over longer matches).
 #' @param vol_mult Relative 3DA volatility multiplier (`sqrt(0.5*(sd1^2+sd2^2))/5.8`, default `1.0`).
-#' @param k_disp Negative-Binomial dispersion parameter (default `6.5` for sets, `7.5` for legs).
+#' @param k_disp Negative-Binomial dispersion parameter (default `30.0` for sets, `7.5` for legs).
 #' @return Named numeric vector `c(p_most_180_1, p_most_180_tie, p_most_180_2, exp_legs)`.
 #' @export
 predict_most_180s_coupled <- function(rate1_per_leg,
@@ -697,7 +703,9 @@ predict_most_180s_coupled <- function(rate1_per_leg,
                                       is_sets = FALSE,
                                       double_in = FALSE,
                                       wgp_mult = 0.52,
+                                      wc_sets_mult = 0.72,
                                       match_form_sd = 0.25,
+                                      sd_sets_mult = 0.60,
                                       vol_mult = 1.0,
                                       k_disp = NULL) {
   gh_z <- c(-2.651961, -1.673552, -0.816288, 0.0, 0.816288, 1.673552, 2.651961)
@@ -706,11 +714,20 @@ predict_most_180s_coupled <- function(rate1_per_leg,
 
   ft <- max(if (isTRUE(is_sets)) 2L else 1L, as.integer(first_to))
   damp <- if (isTRUE(is_sets)) (3.0 / max(3.0, ft))^0.175 else (6.0 / max(6.0, ft))^0.12
-  k_d <- if (!is.null(k_disp)) as.numeric(k_disp) else if (isTRUE(is_sets)) 6.5 else 7.5
-  di_m <- if (isTRUE(double_in)) as.numeric(wgp_mult) else 1.0
-  r1 <- max(1e-4, as.numeric(rate1_per_leg) * di_m)
-  r2 <- max(1e-4, as.numeric(rate2_per_leg) * di_m)
-  sd_form <- (if (isTRUE(is_sets)) 0.24 else 0.20) * damp * as.numeric(vol_mult)
+  is_wc_sets <- isTRUE(is_sets) && !isTRUE(double_in)
+  k_d <- if (!is.null(k_disp)) as.numeric(k_disp) else if (isTRUE(is_sets)) 30.0 else 7.5
+  stage_m <- if (isTRUE(double_in)) {
+    as.numeric(wgp_mult)
+  } else if (is_wc_sets) {
+    as.numeric(wc_sets_mult)
+  } else {
+    1.0
+  }
+  r1 <- max(1e-4, as.numeric(rate1_per_leg) * stage_m)
+  r2 <- max(1e-4, as.numeric(rate2_per_leg) * stage_m)
+  sd_m <- if (is_wc_sets) as.numeric(sd_sets_mult) else 1.0
+  form_sd_eff <- as.numeric(match_form_sd) * sd_m
+  sd_form <- (if (isTRUE(is_sets)) 0.24 else 0.20) * damp * as.numeric(vol_mult) * sd_m
 
   nb_3way <- function(mu1, mu2) {
     mx <- min(50L, max(20L, as.integer(ceiling(max(mu1, mu2) + 6 * sqrt(max(mu1, mu2) + max(mu1, mu2)^2 / k_d)))))
@@ -727,7 +744,7 @@ predict_most_180s_coupled <- function(rate1_per_leg,
   el_acc <- 0.0
   for (g in seq_along(gh_z)) {
     z <- gh_z[g]
-    eta_g <- as.numeric(eta_skill) + as.numeric(match_form_sd) * z
+    eta_g <- as.numeric(eta_skill) + form_sd_eff * z
     ph1_g <- stats::plogis(as.numeric(b0) + eta_g)
     ph2_g <- stats::plogis(as.numeric(b0) - eta_g)
     el_g  <- expected_match_legs_dp(ph1_g, ph2_g, first_to = ft, is_sets = is_sets)

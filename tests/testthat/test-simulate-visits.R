@@ -64,4 +64,13 @@ test_that("expected_match_legs_dp and predict_most_180s_coupled satisfy exact sy
   p_501 <- predict_most_180s_coupled(0.28, 0.26, eta_skill = 0.05, first_to = 2L, is_sets = TRUE, double_in = FALSE)
   p_wgp <- predict_most_180s_coupled(0.28, 0.26, eta_skill = 0.05, first_to = 2L, is_sets = TRUE, double_in = TRUE)
   expect_gt(p_wgp["p_most_180_tie"], p_501["p_most_180_tie"])
+
+  # WC 501 Set-Play (wc_sets_mult = 0.72, k_disp = 30, sd_sets_mult = 0.60) preserves symmetry & raises tie cal vs unscaled
+  p_wc_ab <- predict_most_180s_coupled(0.30, 0.24, eta_skill = 0.20, first_to = 3L, is_sets = TRUE, double_in = FALSE)
+  p_wc_ba <- predict_most_180s_coupled(0.24, 0.30, eta_skill = -0.20, first_to = 3L, is_sets = TRUE, double_in = FALSE)
+  p_wc_un <- predict_most_180s_coupled(0.30, 0.24, eta_skill = 0.20, first_to = 3L, is_sets = TRUE, double_in = FALSE,
+                                       wc_sets_mult = 1.0, k_disp = 6.5, sd_sets_mult = 1.0)
+  expect_equal(sum(p_wc_ab[1:3]), 1.0, tolerance = 1e-12)
+  expect_equal(unname(p_wc_ab["p_most_180_1"]), unname(p_wc_ba["p_most_180_2"]), tolerance = 1e-10)
+  expect_gt(p_wc_ab["p_most_180_tie"], p_wc_un["p_most_180_tie"])
 })
