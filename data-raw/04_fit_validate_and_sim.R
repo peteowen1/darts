@@ -421,10 +421,25 @@ r1_props <- bind_rows(lapply(seq_len(64L), function(m) {
   sv <- sim_match_visits(row$p1_name, row$p2_name, vm, first_to_sets = 3L, first_to_legs = 3L,
                          tiebreak_deciding_set = FALSE, n_sims = 1500L, seed = 2027L + m)
   top_sc <- sv$scorelines[1, ]
+  # v7 Coupled NB-GH Most-180s (exact DP legs + coupled match-day form shock!)
+  el_v <- max(1.0, sv$summary$exp_legs[1])
+  r1_l <- max(0.02, sv$summary$exp_180_p1[1] / el_v)
+  r2_l <- max(0.02, sv$summary$exp_180_p2[1] / el_v)
+  eta_m <- stats::qlogis(pmin(0.999, pmax(0.001, row$p1_win_exact))) * 0.25
+  c180 <- predict_most_180s_coupled(
+    rate1_per_leg = r1_l, rate2_per_leg = r2_l,
+    eta_skill = eta_m, b0 = leg_model_final$b0,
+    first_to = 3L, is_sets = TRUE, double_in = FALSE,
+    match_form_sd = leg_model_final$match_form_sd_sets %||% 0.35
+  )
   sv$summary |>
     mutate(
       r1_match = m, p1_key = row$p1_key, p2_key = row$p2_key,
       top_scoreline = top_sc$scoreline, top_scoreline_prob = round(top_sc$prob, 4),
+      p_most_180_1_v6 = p_most_180_1, p_most_180_2_v6 = p_most_180_2, p_most_180_tie_v6 = p_most_180_tie,
+      p_most_180_1 = unname(c180["p_most_180_1"]),
+      p_most_180_2 = unname(c180["p_most_180_2"]),
+      p_most_180_tie = unname(c180["p_most_180_tie"]),
       .before = 1
     )
 }))
