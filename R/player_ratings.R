@@ -825,12 +825,16 @@ predict_match <- function(player1,
   itg1 <- if (nrow(r1) > 0L && !is.na(r1$itg_rating[1])) r1$itg_rating[1] else default_avg
   itg2 <- if (nrow(r2) > 0L && !is.na(r2$itg_rating[1])) r2$itg_rating[1] else default_avg
 
+  vol1 <- if (nrow(r1) > 0L && "vol_sd" %in% names(r1) && is.finite(r1$vol_sd[1])) r1$vol_sd[1] else 5.8
+  vol2 <- if (nrow(r2) > 0L && "vol_sd" %in% names(r2) && is.finite(r2$vol_sd[1])) r2$vol_sd[1] else 5.8
+  vol_mult <- sqrt(0.5 * (vol1^2 + vol2^2)) / 5.8
+
   lp0 <- predict_leg_probs(avg1, avg2, bt1, bt2, cva1, cva2, stg1, stg2, maj1, maj2, model = model)
   ft_int <- as.integer(first_to)
   msd_base <- if (format == "sets") {
-    (model$match_form_sd_sets %||% model$match_form_sd %||% 0) * sqrt(3 / ft_int)^0.35
+    (model$match_form_sd_sets %||% model$match_form_sd %||% 0) * (3 / max(3, ft_int))^0.175 * vol_mult
   } else {
-    model$match_form_sd %||% 0
+    (model$match_form_sd %||% 0) * (6 / max(6, ft_int))^0.12 * vol_mult
   }
   ep_sc <- model$epistemic_scale %||% 0.85
   eta_sc <- model$eta_scale %||% 1.0
