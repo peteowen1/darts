@@ -43,3 +43,34 @@ test_that("fit_visit_profiles and sim_match_visits produce valid 501 match simul
   expect_equal(length(sim$sims$p1_180s), 600L)
   expect_equal(length(sim$sims$max_co), 600L)
 })
+
+test_that("expected_match_legs_dp and predict_most_180s_coupled satisfy exact symmetry and WGP Double-In physics", {
+  # Leg-play & Set-play expected legs sanity (including WGP first_to = 2 sets!)
+  el_l6 <- expected_match_legs_dp(0.65, 0.65, first_to = 6L, is_sets = FALSE)
+  expect_gt(el_l6, 9.0)
+  expect_lt(el_l6, 11.0)
+  el_s2 <- expected_match_legs_dp(0.65, 0.65, first_to = 2L, is_sets = TRUE)
+  el_s3 <- expected_match_legs_dp(0.65, 0.65, first_to = 3L, is_sets = TRUE)
+  expect_lt(el_s2, el_s3)
+
+  # Exact antisymmetry under player swap
+  p_ab <- predict_most_180s_coupled(0.32, 0.22, eta_skill = 0.25, first_to = 6L, is_sets = FALSE)
+  p_ba <- predict_most_180s_coupled(0.22, 0.32, eta_skill = -0.25, first_to = 6L, is_sets = FALSE)
+  expect_equal(sum(p_ab[1:3]), 1.0, tolerance = 1e-12)
+  expect_equal(unname(p_ab["p_most_180_1"]), unname(p_ba["p_most_180_2"]), tolerance = 1e-10)
+  expect_equal(unname(p_ab["p_most_180_tie"]), unname(p_ba["p_most_180_tie"]), tolerance = 1e-10)
+
+  # World Grand Prix Double-In reduces expected 180s -> increases tie probability
+  p_501 <- predict_most_180s_coupled(0.28, 0.26, eta_skill = 0.05, first_to = 2L, is_sets = TRUE, double_in = FALSE)
+  p_wgp <- predict_most_180s_coupled(0.28, 0.26, eta_skill = 0.05, first_to = 2L, is_sets = TRUE, double_in = TRUE)
+  expect_gt(p_wgp["p_most_180_tie"], p_501["p_most_180_tie"])
+
+  # WC 501 Set-Play (wc_sets_mult = 0.72, k_disp = 30, sd_sets_mult = 0.60) preserves symmetry & raises tie cal vs unscaled
+  p_wc_ab <- predict_most_180s_coupled(0.30, 0.24, eta_skill = 0.20, first_to = 3L, is_sets = TRUE, double_in = FALSE)
+  p_wc_ba <- predict_most_180s_coupled(0.24, 0.30, eta_skill = -0.20, first_to = 3L, is_sets = TRUE, double_in = FALSE)
+  p_wc_un <- predict_most_180s_coupled(0.30, 0.24, eta_skill = 0.20, first_to = 3L, is_sets = TRUE, double_in = FALSE,
+                                       wc_sets_mult = 1.0, k_disp = 6.5, sd_sets_mult = 1.0)
+  expect_equal(sum(p_wc_ab[1:3]), 1.0, tolerance = 1e-12)
+  expect_equal(unname(p_wc_ab["p_most_180_1"]), unname(p_wc_ba["p_most_180_2"]), tolerance = 1e-10)
+  expect_gt(p_wc_ab["p_most_180_tie"], p_wc_un["p_most_180_tie"])
+})

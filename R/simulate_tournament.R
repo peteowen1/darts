@@ -77,33 +77,8 @@ simulate_wc_bracket <- function(draw,
       live_delta = 0
     )
 
-  # Optional live within-tournament momentum update when completed_results includes live 3DAs
-  # Empirically validated across 2,497 TV Major next-round performances (t=+17.52, z=+3.34, ratio ~0.15)
-  if (!is.null(completed_results) && nrow(completed_results) > 0L &&
-      all(c("p1_key", "p2_key", "p1_avg", "p2_avg") %in% names(completed_results))) {
-    live_avgs <- dplyr::bind_rows(
-      completed_results |> dplyr::transmute(player_key = p1_key, avg = as.numeric(p1_avg)),
-      completed_results |> dplyr::transmute(player_key = p2_key, avg = as.numeric(p2_avg))
-    ) |>
-      dplyr::filter(!is.na(player_key), !is.na(avg), avg >= 50, avg <= 130) |>
-      dplyr::group_by(player_key) |>
-      dplyr::summarise(live_n_new = dplyr::n(), live_avg_new = mean(avg), .groups = "drop")
-    if (nrow(live_avgs) > 0L) {
-      dr <- dr |>
-        dplyr::left_join(live_avgs, by = "player_key") |>
-        dplyr::mutate(
-          live_n = dplyr::coalesce(as.integer(live_n_new), 0L),
-          live_avg = live_avg_new,
-          live_delta = dplyr::if_else(
-            !is.na(live_avg_new),
-            pmax(-2.5, pmin(2.5, 0.22 * (live_n / (live_n + 1)) * (live_avg_new - pre_avg_skill))),
-            0
-          ),
-          avg_skill = pre_avg_skill + live_delta
-        ) |>
-        dplyr::select(-live_n_new, -live_avg_new)
-    }
-  }
+  # Optional live within-tournament momentum update via shared helper in R/player_ratings.R
+  dr <- apply_live_tournament_momentum(dr, completed_results)
 
   # Pre-compute each player's baseline leg-logit skill contribution (with v6 eta_scale!)
   b_maj <- model$b_major_exp %||% 0

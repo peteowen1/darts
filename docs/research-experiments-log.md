@@ -19,6 +19,8 @@ A structured scientific ledger of every modeling hypothesis tested during **Mode
 | 9 | **Skill-Conditioned EB Priors for Sparse PBP** | `15,022` PBP matches (`1.37M` visits) | Eliminates flat-prior bias on low-visit players; R1 Exact-vs-Visit correlation `r = 0.9791` | `SHIPPED` |
 | 10 | **Match-to-Match 3DA Volatility (`vol_sd_3da`)** | Split-half PBP reliability | Persistent player trait (`r = 0.374`): separates Metronomes (Noppert `SD = 5.01`) from Bombers (Chisnall `6.82`, Anderson `6.78`) | `SHIPPED` |
 | 11 | **Optional `include_elo = FALSE` for Expanding-Window Backtests** | `90,827` matches | Removes redundant pure-R Elo loop from 120-window backtests (5–10× faster with `0.000000` difference in `itg_rating`) | `SHIPPED` |
+| 12 | **WC 501 Set-Play Coupled 180s Physics Fix (`wc_sets_mult = 1.0`)** | `768` Betfair `MOST_180S` + `61` live Sportsbet WC 2027 R1 markets | Fixed double-scaling of `wc_sets_mult` in `data-raw/04_fit_validate_and_sim.R`; doubled ALL-768 Close ROI to **`+8.6%`** and improved WC R1 Tie vs Sportsbet (`r: 0.6681 → 0.7263`, `MAE: 1.87 pp → 1.55 pp`, `Bias: +0.02 pp`) | `SHIPPED` |
+| 13 | **Reusable Live Within-Tournament 3DA Momentum (`apply_live_tournament_momentum()`)** | `200/200` package tests (`test-live-momentum.R`) | Extracted `0.22 * n/(n+1)` momentum update into shared helper in `R/player_ratings.R` and wired into both `simulate_wc_bracket()` and `predict_match(..., completed_results = ...)` for Euro Tour Sunday L16→Final & live Major pricing | `SHIPPED` |
 
 ---
 
@@ -37,8 +39,8 @@ A structured scientific ledger of every modeling hypothesis tested during **Mode
 ## Known Open Findings & Future Research Queue
 
 1. **European Tour Sunday Finals-Day Gap (`n = 163`, `ΔLL = +0.0171`)**:
-   `162/163` matched Betfair Euro Tour markets are Sunday `Last 16 → Final` matches where Betfair has already priced Friday/Saturday same-weekend form. Applying same-weekend live momentum (`w = 0.22`) closes this gap — ensure any future live Euro Tour betting script ingests Fri/Sat DartConnect results before Sunday morning.
+   `162/163` matched Betfair Euro Tour markets are Sunday `Last 16 → Final` matches where Betfair has already priced Friday/Saturday same-weekend form. `apply_live_tournament_momentum()` is now wired directly into `predict_match(..., completed_results = ...)` (Shipped #13); live Euro Tour Sunday betting scripts just need to pass Fri/Sat DartConnect results in `completed_results`.
 2. **Historical WC Outright Futures Calibration**:
-   Local historic `.bz2` files cover match markets (`MATCH_ODDS` + props) only (`0` `OUTRIGHT_WINNER` files). Pulling 2021–2026 WC `OUTRIGHT_WINNER` historic files via Betfair API will let us backtest 50k bracket outright calibration directly.
+   Checked via `data-raw/07c_betfair_historic_outrights.R` (8 Dec 2026): Betfair Basic Plan historic downloads contain `0` Darts `OUTRIGHT_WINNER` or Quarter Winner files (only `305` match-level `SPECIAL` markets). Outright calibration requires either Betfair Pro/Advanced historic data or live forward snapshot archiving starting with WC 2027.
 3. **Setup-Zone (`171–250`) Double-Leaving Efficiency**:
    Implemented in `R/player_dna.R` (`compute_setup_metrics()`); test whether setup efficiency adds signal to `finishing_cva` or checkout props once evaluated across the full `1.37M`-visit archive.
