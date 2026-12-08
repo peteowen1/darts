@@ -421,7 +421,10 @@ r1_props <- bind_rows(lapply(seq_len(64L), function(m) {
   sv <- sim_match_visits(row$p1_name, row$p2_name, vm, first_to_sets = 3L, first_to_legs = 3L,
                          tiebreak_deciding_set = FALSE, n_sims = 1500L, seed = 2027L + m)
   top_sc <- sv$scorelines[1, ]
-  # v7 Coupled NB-GH Most-180s (exact DP legs + coupled match-day form shock!)
+  # v7.1 Coupled NB-GH Most-180s (exact DP legs + coupled match-day form shock!)
+  # Note: r1_l / r2_l already come from 501 set-play sim_match_visits() (mean 5.96 total 180s),
+  # NOT raw DartConnect floor rates, so pass wc_sets_mult = 1.0 (avoid double-discounting 0.72x;
+  # keeps R1 tie calibration at 0.1423 vs Sportsbet 0.1426 while keeping v7.1 k=30 & sd_sets_mult=0.60).
   el_v <- max(1.0, sv$summary$exp_legs[1])
   r1_l <- max(0.02, sv$summary$exp_180_p1[1] / el_v)
   r2_l <- max(0.02, sv$summary$exp_180_p2[1] / el_v)
@@ -430,6 +433,7 @@ r1_props <- bind_rows(lapply(seq_len(64L), function(m) {
     rate1_per_leg = r1_l, rate2_per_leg = r2_l,
     eta_skill = eta_m, b0 = leg_model_final$b0,
     first_to = 3L, is_sets = TRUE, double_in = FALSE,
+    wc_sets_mult = 1.0,
     match_form_sd = leg_model_final$match_form_sd_sets %||% 0.35
   )
   sv$summary |>
