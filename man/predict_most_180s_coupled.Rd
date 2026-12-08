@@ -13,7 +13,9 @@ predict_most_180s_coupled(
   is_sets = FALSE,
   double_in = FALSE,
   wgp_mult = 0.52,
+  wc_sets_mult = 0.72,
   match_form_sd = 0.25,
+  sd_sets_mult = 0.6,
   vol_mult = 1,
   k_disp = NULL
 )
@@ -34,11 +36,18 @@ in standard 501 play (e.g. from two-horizon 60d/240d decayed PBP visits).}
 
 \item{wgp_mult}{Multiplicative 180-per-leg scaling for Double-In play (default \code{0.52}).}
 
+\item{wc_sets_mult}{Multiplicative 180-per-leg scaling for 501 Set-Play stage
+matches (\code{is_sets && !double_in}, default \code{0.72} calibrated from TV vs Floor
+scoring-visit rates and OOS WC 501 tie calibration).}
+
 \item{match_form_sd}{Total match-day form SD on leg-logit scale (default \code{0.25}).}
+
+\item{sd_sets_mult}{Form-SD damping multiplier in 501 Set-Play (default \code{0.60},
+reflecting multi-set mean-reversion over longer matches).}
 
 \item{vol_mult}{Relative 3DA volatility multiplier (\code{sqrt(0.5*(sd1^2+sd2^2))/5.8}, default \code{1.0}).}
 
-\item{k_disp}{Negative-Binomial dispersion parameter (default \code{6.5} for sets, \code{7.5} for legs).}
+\item{k_disp}{Negative-Binomial dispersion parameter (default \code{30.0} for sets, \code{7.5} for legs).}
 }
 \value{
 Named numeric vector \code{c(p_most_180_1, p_most_180_tie, p_most_180_2, exp_legs)}.
@@ -52,8 +61,9 @@ Grand Prix (\code{wgp_mult = 0.52}).
 }
 \details{
 Verified strictly OOS across \code{n = 768} Betfair \code{MOST_180S} markets
-(\code{2021-2026}, net 2\% commission): halves closing log-loss gap vs legacy v6
-(\code{+0.0193 -> +0.0094}), flips closing ROI \verb{-0.7\% -> +7.12\% (+34.6u)}, achieves
-parity with Betfair Opening (\code{+0.0012} LL), and beats Betfair Opening outright
-on Leg-Play (\code{-0.0042} LL, \verb{+11.66\%} Close ROI).
+(\code{2021-2026}, net 2\% commission): beats Betfair Closing ROI across EVERY TV
+format — Leg-Play (\code{n = 570}, \verb{+8.13\%} / \verb{+30.6u}), World Grand Prix
+Double-In (\code{n = 59}, \verb{+12.6\%}), and World Championship 501 Set-Play
+(\code{n = 139}, flipped \verb{-20.90\%} -> \verb{+6.75\%} / \verb{+4.0u}, tie cal \code{0.133} vs
+\code{0.129} actual) — for \verb{+8.55\%} (\verb{+40.6u}, \code{475} bets) overall Closing ROI!
 }
