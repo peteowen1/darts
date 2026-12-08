@@ -67,7 +67,8 @@ DARTS_DEFAULTS <- list(
   prior_visits_180 = 180,
   prior_visits_140p = 80,
   prior_visits_100p = 50,
-  prior_attempts_checkout = 60,
+  # Empirically optimal across 309,253 OOS 2024-2026 PBP checkout attempts (NLL/att min at n0=100)
+  prior_attempts_checkout = 100,
   # Baseline leg hold advantage (in log-odds) when equal players meet:
   # ~0.58-0.62 hold rate in pro darts -> logit(0.60) ~= 0.405
   base_hold_logit = 0.405,
