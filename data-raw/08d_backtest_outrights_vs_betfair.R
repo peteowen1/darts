@@ -40,7 +40,7 @@ wc_bf <- bf_ou |>
   filter(is.finite(closing_fair_p), closing_fair_p > 0, closing_fair_p < 1)
 
 cli_h1("Betfair Historical WC Outrights Summary")
-print(wc_bf |> count(edition, market_type, market_name, sort = TRUE), n = 30)
+print(tibble::as_tibble(wc_bf |> count(edition, market_type, market_name, sort = TRUE)), n = 30)
 
 editions <- sort(unique(wc_bf$edition))
 all_eval <- list()
