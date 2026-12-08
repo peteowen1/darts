@@ -58,3 +58,17 @@ test_that("predict_match shifts Sunday win probability when Euro Tour Fri/Sat re
   )
   expect_gt(p_live$p_win_1, p_base$p_win_1 + 0.02)
 })
+
+test_that("adjust_darts_schedule_context is antisymmetric and captures B2B fatigue vs stage acclimation", {
+  p_a <- adjust_darts_schedule_context(0.60, b2b2_diff = 1.0, prior_tourn_days_diff = 0.0)
+  p_b <- adjust_darts_schedule_context(0.40, b2b2_diff = -1.0, prior_tourn_days_diff = 0.0)
+  expect_equal(p_a + p_b, 1.0, tolerance = 1e-12)
+  # Arriving fatigued from another event (b2b=1, pdays=0) lowers win prob
+  expect_lt(p_a, 0.60)
+  # Playing earlier days in the SAME tournament (pdays=1) partially offsets B2B fatigue
+  p_same <- adjust_darts_schedule_context(0.60, b2b2_diff = 1.0, prior_tourn_days_diff = 1.0)
+  expect_gt(p_same, p_a)
+  expect_lt(p_same, 0.60)
+  # Zero diffs return exact identity
+  expect_equal(adjust_darts_schedule_context(0.57), 0.57, tolerance = 1e-12)
+})

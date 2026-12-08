@@ -78,6 +78,9 @@ test_that("estimate_player_ratings uses skill-conditioned EB priors for sparse P
   c_row <- r[r$player_key == "club", ]
   expect_gt(s$scoring_skill, c_row$scoring_skill + 10)
   expect_gt(s$rate_180, c_row$rate_180 + 0.03)
+  # Rare-event rate_180 prior_visits_180 = 180 prevents a 1-in-5 lucky match from inflating rate_180 to 0.20
+  expect_equal(DARTS_DEFAULTS$prior_visits_180, 180)
+  expect_lt(s$rate_180, 0.13)
   expect_gt(s$hold_rate_eb, c_row$hold_rate_eb + 0.08)
 })
 
