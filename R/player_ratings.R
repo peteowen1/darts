@@ -533,8 +533,11 @@ estimate_player_ratings <- function(matches,
       pmin(hi, pmax(lo, fallback_fn(pbp_sum$avg_skill)))
     }
 
-    p_sc <- DARTS_DEFAULTS$prior_visits_scoring
-    p_co <- DARTS_DEFAULTS$prior_attempts_checkout
+    p_sc   <- DARTS_DEFAULTS$prior_visits_scoring
+    p_180  <- DARTS_DEFAULTS$prior_visits_180 %||% 180
+    p_140p <- DARTS_DEFAULTS$prior_visits_140p %||% 80
+    p_100p <- DARTS_DEFAULTS$prior_visits_100p %||% 50
+    p_co   <- DARTS_DEFAULTS$prior_attempts_checkout
 
     pr_scoring <- fit_skill_prior(pbp_sum$sum_w_scoring, pbp_sum$w_scoring_v, 120,
                                   function(a) a + 4.5, 68, 118)
@@ -558,9 +561,9 @@ estimate_player_ratings <- function(matches,
       first9_skill = (sum_w_first9 + p_sc * pr_first9) / (w_first9_v + p_sc),
       finishing_cva = (w_co_hits - w_exp_co) / (w_co_att + p_co),
       co_pct_skill = (w_co_hits + p_co * pr_co) / (w_co_att + p_co),
-      rate_180 = (w_180 + 25 * pr_180) / (w_scoring_v + 25),
-      rate_140_plus = (w_140p + 25 * pr_140p) / (w_scoring_v + 25),
-      rate_100_plus = (w_100p + 25 * pr_100p) / (w_scoring_v + 25),
+      rate_180 = (w_180 + p_180 * pr_180) / (w_scoring_v + p_180),
+      rate_140_plus = (w_140p + p_140p * pr_140p) / (w_scoring_v + p_140p),
+      rate_100_plus = (w_100p + p_100p * pr_100p) / (w_scoring_v + p_100p),
       hold_rate_eb = (w_holds + 30 * pr_hold) / (w_legs_started + 30),
       break_rate_eb = (w_breaks + 30 * pr_break) / (w_legs_rec + 30)
     )]
