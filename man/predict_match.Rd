@@ -15,7 +15,8 @@ predict_match(
   model = fit_leg_model(),
   default_avg = 83,
   default_bt = -0.35,
-  default_sd = 4.5
+  default_sd = 4.5,
+  completed_results = NULL
 )
 }
 \arguments{
@@ -38,6 +39,10 @@ predict_match(
 \item{default_bt}{Fallback \code{bt_theta} if a player is unseen (default \code{-0.25}).}
 
 \item{default_sd}{Fallback \code{rating_sd} if a player is unseen (default \code{4.5}).}
+
+\item{completed_results}{Optional data frame of earlier completed matches from
+the same tournament (e.g. Friday/Saturday European Tour matches) passed to
+\code{\link[=apply_live_tournament_momentum]{apply_live_tournament_momentum()}} before pricing.}
 }
 \value{
 A 1-row tibble with ratings, hold probabilities, \code{p_win_1}, \code{p_win_2},
