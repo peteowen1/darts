@@ -227,10 +227,10 @@ bf_book <- fetch_bf_orderbook(wc_mkts$market_id, chunk_size = 5L) |>
   )
 
 # Compute market-level clean fair implied probabilities & overround
-# Ignore dummy Exchange placeholder ticks (back <= 1.02 when lay >= 1.50, or lay >= 500 when back <= 20)
+# Ignore dummy Exchange placeholder ticks (back <= 1.02 on unformed/wide/unmatched books, or lay >= 500 when back <= 20)
 bf_book <- bf_book |>
   mutate(
-    is_junk_back = !is.na(back_price) & back_price <= 1.02 & !is.na(lay_price) & lay_price >= 1.50,
+    is_junk_back = !is.na(back_price) & back_price <= 1.02 & (is.na(lay_price) | lay_price >= 1.15 | coalesce(total_matched, 0) < 50),
     is_junk_lay  = !is.na(lay_price)  & lay_price  >= 500  & !is.na(back_price) & back_price <= 20,
     raw_back_p = if_else(!is.na(back_price) & back_price > 1.0 & !is_junk_back, 1 / back_price, NA_real_),
     raw_lay_p  = if_else(!is.na(lay_price)  & lay_price  > 1.0 & !is_junk_lay,  1 / lay_price,  NA_real_),
@@ -247,7 +247,8 @@ bf_book <- bf_book |>
   mutate(
     mkt_sum_mid  = sum(raw_mid_p, na.rm = TRUE),
     mkt_overround = sum(raw_back_p, na.rm = TRUE),
-    bf_fair_p    = if_else(mkt_sum_mid > 0, raw_mid_p / mkt_sum_mid, NA_real_)
+    # Only compute bf_fair_p on genuinely formed liquid books (prevents 1.01 spoof books from fabricating ~30% fair probs)
+    bf_fair_p    = if_else(mkt_sum_mid > 0 & mkt_sum_mid <= 1.35 & coalesce(total_matched, 0) >= 50, raw_mid_p / mkt_sum_mid, NA_real_)
   ) |>
   ungroup() |>
   select(-abs_hc, -mkt_sum_mid)
