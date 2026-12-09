@@ -148,7 +148,6 @@ test_that("compute_kalman_3da adapts faster after layoffs and integrates cleanly
   r <- estimate_player_ratings(m, as_of_date = as.Date("2026-06-03"), include_elo = FALSE)
   expect_true(all(c("avg_skill", "avg_skill_2h", "kalman_3da", "kalman_sd") %in% names(r)))
 })
-
 test_that("simulate_wc_bracket flags backfilled n_matches == 0 qualifiers as is_unseen = TRUE", {
   draw <- tibble::tibble(
     slot = 1:128,
