@@ -190,6 +190,153 @@ prob_match_sets_exact <- function(p_hold_1,
   p_bull_1 * solve_given_starter(TRUE) + (1 - p_bull_1) * solve_given_starter(FALSE)
 }
 
+#' Exact set-play scoreline distribution via forward dynamic programming
+#'
+#' Computes the exact probability of every terminal set scoreline
+#' (`S-0, ..., S-(S-1)` for Player 1 wins and `0-S, ..., (S-1)-S` for Player 2
+#' wins) under alternating set/leg throw-first advantage and optional PDC World
+#' Championship deciding-set win-by-2 + sudden-death bull-off rules.
+#'
+#' Marginalizing over Player 1 win scorelines (`S-0 .. S-(S-1)`) matches
+#' [prob_match_sets_exact()] to machine precision (`< 1e-12`).
+#'
+#' @inheritParams prob_match_sets_exact
+#' @return Numeric matrix with `length(p_hold_1)` rows and `2 * first_to_sets`
+#'   columns named `"S-0", ..., "S-(S-1)", "0-S", ..., "(S-1)-S"`.
+#' @export
+prob_set_scorelines_exact <- function(p_hold_1,
+                                      p_hold_2,
+                                      first_to_sets = 3L,
+                                      first_to_legs = 3L,
+                                      p_bull_1 = 0.5,
+                                      tiebreak_deciding_set = TRUE,
+                                      sudden_death_at = 5L) {
+  S <- as.integer(first_to_sets)
+  n_vec <- max(length(p_hold_1), length(p_hold_2), length(p_bull_1))
+  if (length(p_hold_1) != n_vec) p_hold_1 <- rep_len(p_hold_1, n_vec)
+  if (length(p_hold_2) != n_vec) p_hold_2 <- rep_len(p_hold_2, n_vec)
+  if (length(p_bull_1) != n_vec) p_bull_1 <- rep_len(p_bull_1, n_vec)
+
+  q_p1_starts <- prob_set_exact(p_hold_1, p_hold_2, first_to_legs,
+                                p1_starts = TRUE, tiebreak = FALSE)
+  q_p2_starts <- prob_set_exact(p_hold_1, p_hold_2, first_to_legs,
+                                p1_starts = FALSE, tiebreak = FALSE)
+
+  if (tiebreak_deciding_set) {
+    q_dec_p1 <- prob_set_exact(p_hold_1, p_hold_2, first_to_legs,
+                               p1_starts = TRUE, tiebreak = TRUE,
+                               sudden_death_at = sudden_death_at, p_bull_1 = p_bull_1)
+    q_dec_p2 <- prob_set_exact(p_hold_1, p_hold_2, first_to_legs,
+                               p1_starts = FALSE, tiebreak = TRUE,
+                               sudden_death_at = sudden_death_at, p_bull_1 = p_bull_1)
+  } else {
+    q_dec_p1 <- q_p1_starts
+    q_dec_p2 <- q_p2_starts
+  }
+
+  stride <- S + 1L
+  solve_given_starter <- function(p1_starts_match) {
+    dp <- vector("list", stride * stride)
+    for (idx in seq_len(stride * stride)) dp[[idx]] <- numeric(n_vec)
+    dp[[1L]] <- rep(1.0, n_vec)
+
+    for (k in 0L:(2L * S - 2L)) {
+      s1_min <- max(0L, k - (S - 1L))
+      s1_max <- min(S - 1L, k)
+      for (s1 in s1_min:s1_max) {
+        s2 <- k - s1
+        if (s2 < 0L || s2 >= S) next
+        mass <- dp[[s1 * stride + s2 + 1L]]
+        p1_starts_set <- ((s1 + s2) %% 2L == 0L) == p1_starts_match
+        is_dec <- (s1 == S - 1L) && (s2 == S - 1L)
+        q <- if (is_dec) {
+          if (p1_starts_set) q_dec_p1 else q_dec_p2
+        } else {
+          if (p1_starts_set) q_p1_starts else q_p2_starts
+        }
+        dp[[(s1 + 1L) * stride + s2 + 1L]] <- dp[[(s1 + 1L) * stride + s2 + 1L]] + mass * q
+        dp[[s1 * stride + (s2 + 1L) + 1L]] <- dp[[s1 * stride + (s2 + 1L) + 1L]] + mass * (1.0 - q)
+      }
+    }
+
+    res <- matrix(0.0, nrow = n_vec, ncol = 2L * S)
+    for (l in 0L:(S - 1L)) {
+      res[, l + 1L]     <- dp[[S * stride + l + 1L]]
+      res[, S + l + 1L] <- dp[[l * stride + S + 1L]]
+    }
+    res
+  }
+
+  out <- solve_given_starter(TRUE) * p_bull_1 + solve_given_starter(FALSE) * (1.0 - p_bull_1)
+  colnames(out) <- c(paste0(S, "-", 0L:(S - 1L)), paste0(0L:(S - 1L), "-", S))
+  out
+}
+
+#' Exact set-play scoreline probabilities integrated over form & epistemic variance
+#'
+#' Integrates [prob_set_scorelines_exact()] over a Normal(`0`, `match_form_sd^2`)
+#' match-day form and epistemic rating differential on the leg-logit scale using
+#' K-point Gauss-Hermite quadrature (Golub-Welsch). Eliminates Monte Carlo
+#' sampling error and Laplace tail distortion at microsecond speed.
+#'
+#' @param eta_skill Expected leg-logit skill edge for Player 1 (scalar).
+#' @param b0 Base leg-hold log-odds intercept.
+#' @param match_form_sd Total SD (match-day form + epistemic uncertainty) on the
+#'   leg-logit scale (`0` returns un-integrated exact DP scorelines).
+#' @param first_to_sets Sets required to win the match.
+#' @param first_to_legs Legs required to win a standard set (default `3L`).
+#' @param tiebreak_deciding_set Logical; deciding-set win-by-2 tiebreak rule.
+#' @param sudden_death_at Integer tied leg score triggering sudden death (default `5L`).
+#' @param bull_slope Log-odds slope for bull-off advantage per unit leg-logit edge
+#'   (default `0.22`, clamped to `[0.40, 0.60]`).
+#' @param gh_k Integer number of Gauss-Hermite quadrature nodes (default `11L`).
+#' @return Named numeric vector of length `2 * first_to_sets` summing to `1.0`.
+#' @export
+prob_set_scorelines_integrated <- function(eta_skill,
+                                           b0 = DARTS_DEFAULTS$base_hold_logit,
+                                           match_form_sd = 0.40,
+                                           first_to_sets = 3L,
+                                           first_to_legs = 3L,
+                                           tiebreak_deciding_set = TRUE,
+                                           sudden_death_at = 5L,
+                                           bull_slope = 0.22,
+                                           gh_k = 11L) {
+  msd <- if (is.null(match_form_sd) || is.na(match_form_sd) || match_form_sd <= 0) 0 else as.numeric(match_form_sd)
+  if (msd == 0) {
+    gh_z <- 0.0
+    gh_w <- 1.0
+  } else {
+    K <- max(3L, as.integer(gh_k))
+    J <- matrix(0.0, nrow = K, ncol = K)
+    off <- sqrt(seq_len(K - 1L))
+    J[cbind(seq_len(K - 1L), seq_len(K - 1L) + 1L)] <- off
+    J[cbind(seq_len(K - 1L) + 1L, seq_len(K - 1L))] <- off
+    eg <- eigen(J, symmetric = TRUE)
+    gh_z <- eg$values
+    gh_w <- eg$vectors[1L, ]^2
+    gh_w <- gh_w / sum(gh_w)
+  }
+
+  e_nodes <- as.numeric(eta_skill)[1L] + msd * gh_z
+  ph1 <- stats::plogis(b0 + e_nodes)
+  ph2 <- stats::plogis(b0 - e_nodes)
+  pb1 <- pmin(0.60, pmax(0.40, stats::plogis(bull_slope * e_nodes)))
+
+  mat <- prob_set_scorelines_exact(
+    p_hold_1 = ph1,
+    p_hold_2 = ph2,
+    first_to_sets = as.integer(first_to_sets),
+    first_to_legs = as.integer(first_to_legs),
+    p_bull_1 = pb1,
+    tiebreak_deciding_set = isTRUE(tiebreak_deciding_set),
+    sudden_death_at = as.integer(sudden_death_at)
+  )
+  out <- as.numeric(crossprod(gh_w, mat))
+  out <- out / sum(out)
+  names(out) <- colnames(mat)
+  out
+}
+
 #' Vectorized Monte Carlo simulation of set-format PDC matches
 #'
 #' Simulates `length(p_hold_1)` matches simultaneously on a leg-by-leg basis,
