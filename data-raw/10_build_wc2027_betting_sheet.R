@@ -712,6 +712,29 @@ live_board <- bind_rows(priced_rows) |>
 
 cli_alert_success("Priced {nrow(live_board)} live Betfair runners (in-draw): {sum(live_board$best_side == 'BACK')} BACK, {sum(live_board$best_side == 'LAY')} LAY, {sum(live_board$best_side == 'PASS')} PASS")
 
+# Append timestamped priced Betfair WC 2027 snapshot (Outrights + Quarters + Match Odds + Props)
+# to gitignored data-raw/output/betting_sheet/wc2027_bf_snapshots.parquet for forward OOS Closing Line grading
+bf_snap_fp <- file.path(sheet_dir, "wc2027_bf_snapshots.parquet")
+bf_snap_now <- live_board |>
+  transmute(
+    snapshot_utc = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+    category, market, market_id, market_type, event, selection,
+    model_prob = round(model_prob, 5),
+    model_fair_odds = round(model_fair_odds, 3),
+    back_price, back_size, lay_price, lay_size, bf_fair_p = round(bf_fair_p, 5),
+    total_matched, best_side, edge_pp, ev_pct
+  )
+if (file.exists(bf_snap_fp)) {
+  old_s <- tibble::as_tibble(read_parquet(bf_snap_fp))
+  tmp_s <- paste0(bf_snap_fp, ".tmp")
+  write_parquet(bind_rows(old_s, bf_snap_now), tmp_s)
+  rm(old_s); gc()
+  file.rename(tmp_s, bf_snap_fp)
+} else {
+  write_parquet(bf_snap_now, bf_snap_fp)
+}
+cli_alert_success("Archived {nrow(bf_snap_now)} priced WC 2027 Betfair snapshots -> {bf_snap_fp}")
+
 # ------------------------------------------------------------------------------
 # 5. Build Model v6 Fair Price Cards (R1 Props, Futures & Tournament Specials)
 # ------------------------------------------------------------------------------
