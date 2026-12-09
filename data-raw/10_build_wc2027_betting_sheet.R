@@ -59,6 +59,26 @@ leg_mod  <- readRDS(file.path(out_dir, "leg_model_final.rds"))
 wc_keys <- unique(sim_df$player_key)
 cli_alert_success("Loaded {nrow(sim_df)} WC players, {nrow(match_df)} R1 matches, {nrow(props_df)} R1 prop sheets")
 
+# Live in-tournament momentum & schedule-context tracker (updates rat_df automatically once WC 2027 starts Dec 11!)
+live_wc_res <- tryCatch(wc_fetch_live_results(2027L), error = function(e) NULL)
+live_wc_sched <- list()
+if (!is.null(live_wc_res) && nrow(live_wc_res) > 0L) {
+  rat_df <- apply_live_tournament_momentum(rat_df, live_wc_res, weight = 0.22, cap = 2.5)
+  n_shifted <- sum(!is.na(rat_df$live_n) & rat_df$live_n > 0L)
+  cli_alert_success("Applied live WC 2027 momentum from {nrow(live_wc_res)} completed match(es) ({n_shifted} player ratings updated)")
+  if ("match_date" %in% names(live_wc_res)) {
+    for (ri in seq_len(nrow(live_wc_res))) {
+      md <- suppressWarnings(as.Date(live_wc_res$match_date[ri]))
+      if (is.na(md)) next
+      for (pk_i in c(live_wc_res$p1_key[ri], live_wc_res$p2_key[ri])) {
+        if (!is.na(pk_i) && nzchar(pk_i)) {
+          live_wc_sched[[pk_i]] <- sort(unique(c(live_wc_sched[[pk_i]], md)))
+        }
+      }
+    }
+  }
+}
+
 # ------------------------------------------------------------------------------
 # 3. Discover & Fetch Live Betfair Exchange WC 2027 Markets + Top-of-Book Depth
 # ------------------------------------------------------------------------------
@@ -303,7 +323,7 @@ ep_sc  <- leg_mod$epistemic_scale %||% 0.85
 eta_sc <- leg_mod$eta_scale %||% 1.0
 eta_per_3da <- max(0.08, leg_mod$b_avg + 0.10 * leg_mod$b_bt) * eta_sc
 
-calc_pair_win_prob <- function(k1, k2, first_to_sets = 3L) {
+calc_pair_win_prob <- function(k1, k2, first_to_sets = 3L, match_date = NULL) {
   r1 <- rat_df[rat_df$player_key == k1, , drop = FALSE]
   r2 <- rat_df[rat_df$player_key == k2, , drop = FALSE]
   avg1 <- if (nrow(r1) > 0L) r1$avg_skill[1] else 83.0
@@ -324,11 +344,24 @@ calc_pair_win_prob <- function(k1, k2, first_to_sets = 3L) {
       0.015 * (stg1 - stg2) + 0.60 * (cva1 - cva2) + 0.010 * (maj1 - maj2)
   )
   fsd <- sqrt(leg_mod$match_form_sd_sets^2 + (ep_sc * eta_per_3da)^2 * (sd1^2 + sd2^2))
-  prob_match_integrated(
+  p_raw <- prob_match_integrated(
     b0 = leg_mod$b0, eta_skill = eta, match_form_sd = fsd,
     format = "sets", first_to = first_to_sets, first_to_legs = 3L,
     tiebreak_deciding_set = (first_to_sets >= 4L)
   )
+  # Apply OOS-validated schedule context (B2B turnaround fatigue & on-site acclimation) when live WC match dates exist
+  if (length(live_wc_sched) > 0L && !is.null(match_date) && !is.na(match_date)) {
+    md <- as.Date(match_date)
+    d1 <- live_wc_sched[[k1]]; d1 <- if (!is.null(d1)) d1[d1 < md] else as.Date(character())
+    d2 <- live_wc_sched[[k2]]; d2 <- if (!is.null(d2)) d2[d2 < md] else as.Date(character())
+    b2b1 <- as.integer(length(d1) > 0L && as.numeric(md - max(d1)) <= 1)
+    b2b2 <- as.integer(length(d2) > 0L && as.numeric(md - max(d2)) <= 1)
+    pd1 <- min(length(d1), 5L); pd2 <- min(length(d2), 5L)
+    if (b2b1 != b2b2 || pd1 != pd2) {
+      p_raw <- adjust_darts_schedule_context(p_raw, b2b2_diff = b2b1 - b2b2, prior_tourn_days_diff = pd1 - pd2)
+    }
+  }
+  p_raw
 }
 
 # Build R1 lookup by player pair
@@ -427,10 +460,11 @@ for (i in seq_len(nrow(bf_book))) {
           mod_p <- 1 - mhit$p1_win_exact[1]
         }
       } else {
-        # Dynamic R2+ match pricing!
+        # Dynamic R2+ match pricing (incorporating live momentum + schedule context)!
         other_key <- if (sel_key == ev_keys[1]) ev_keys[2] else ev_keys[1]
-        mod_p <- calc_pair_win_prob(sel_key, other_key, first_to_sets = 4L)
-        extra_note <- "R2+ Dynamic"
+        m_dt <- if (!is.null(row$start_posix) && !is.na(row$start_posix)) as.Date(row$start_posix, tz = "UTC") else Sys.Date()
+        mod_p <- calc_pair_win_prob(sel_key, other_key, first_to_sets = 4L, match_date = m_dt)
+        extra_note <- if (length(live_wc_sched) > 0L) "R2+ Live Momentum" else "R2+ Dynamic"
       }
     }
     hit <- sim_lut[sim_lut$player_key == sel_key, , drop = FALSE]
@@ -1828,9 +1862,49 @@ document.querySelectorAll("#tbl-roi thead th[data-k]").forEach(th => {
     const k = th.dataset.k;
     if (state.roiSortK === k) state.roiSortDir *= -1;
     else { state.roiSortK = k; state.roiSortDir = -1; }
+    document.querySelectorAll("#tbl-roi thead th").forEach(h => h.classList.remove("sorted-asc","sorted-desc"));
+    th.classList.add(state.roiSortDir > 0 ? "sorted-asc" : "sorted-desc");
     renderRoi();
   });
 });
+
+// Generic click-to-sort for all remaining sheet tables (#tbl-r1, #tbl-fut, #tbl-spec, #tbl-whatif)
+function wireSimpleTableSort(tblId) {
+  const tbl = document.getElementById(tblId);
+  if (!tbl) return;
+  const ths = tbl.querySelectorAll("thead th");
+  ths.forEach((th, idx) => {
+    th.addEventListener("click", () => {
+      const prev = Number(th.dataset.sdir || 0);
+      const dir = prev ? -prev : (th.classList.contains("left") ? 1 : -1);
+      ths.forEach(h => { h.dataset.sdir = ""; h.classList.remove("sorted-asc","sorted-desc"); });
+      th.dataset.sdir = String(dir);
+      th.classList.add(dir > 0 ? "sorted-asc" : "sorted-desc");
+      const tb = tbl.querySelector("tbody");
+      if (!tb) return;
+      const parseV = (td) => {
+        const s = (td ? td.textContent : "").trim();
+        if (!s || s === "-" || s === "—") return null;
+        const m = s.replace(/,/g, "").match(/^[$A£€+]?(-?\\d+(?:\\.\\d+)?)%?$/);
+        if (m) return parseFloat(m[1]);
+        const m2 = s.replace(/,/g, "").match(/^(-?\\d+(?:\\.\\d+)?)\\s*\\//);
+        if (m2) return parseFloat(m2[1]);
+        return s.toLowerCase();
+      };
+      const rows = Array.from(tb.querySelectorAll("tr"));
+      rows.sort((a, b) => {
+        const va = parseV(a.children[idx]), vb = parseV(b.children[idx]);
+        if (va === null && vb === null) return 0;
+        if (va === null) return 1;
+        if (vb === null) return -1;
+        if (typeof va === "number" && typeof vb === "number") return (va - vb) * dir;
+        return String(va).localeCompare(String(vb)) * dir;
+      });
+      rows.forEach(tr => tb.appendChild(tr));
+    });
+  });
+}
+["tbl-r1", "tbl-fut", "tbl-spec", "tbl-whatif"].forEach(wireSimpleTableSort);
 
 document.querySelectorAll("#tab-card .subtabs .chip").forEach(ch => {
   ch.addEventListener("click", () => {
