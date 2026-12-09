@@ -13,6 +13,7 @@ export(classify_player_archetypes)
 export(classify_tour_tier)
 export(compute_darts_bt)
 export(compute_darts_elo)
+export(compute_kalman_3da)
 export(compute_match_pbp_metrics)
 export(compute_player_checkouts)
 export(compute_player_doubles)
@@ -56,6 +57,8 @@ export(prob_match_legs_exact)
 export(prob_match_live_state)
 export(prob_match_sets_exact)
 export(prob_set_exact)
+export(prob_set_scorelines_exact)
+export(prob_set_scorelines_integrated)
 export(sim_legs_visits)
 export(sim_match_sets_vec)
 export(sim_match_visits)
@@ -66,9 +69,11 @@ export(wc_fetch_draw)
 export(wc_fetch_live_results)
 export(wc_format_2027)
 export(wc_pairwise_matrix)
-importFrom(data.table,":=")
-importFrom(data.table,.N)
-importFrom(data.table,.SD)
-importFrom(data.table,as.data.table)
-importFrom(data.table,fifelse)
-importFrom(data.table,rbindlist)
+importFrom(data.table,
+  ":=",
+  .N,
+  .SD,
+  as.data.table,
+  fifelse,
+  rbindlist
+)

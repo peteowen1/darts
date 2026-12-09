@@ -93,3 +93,61 @@ test_that("prob_match_live_state matches pre-match exact DP at 0-0, obeys symmet
                                    live_3da_diff = 8.0, legs_played = 8L)
   expect_gt(p_surge, p_base + 0.05)
 })
+
+test_that("prob_set_scorelines_exact matches prob_match_sets_exact, conserves probability, and matches MC", {
+  # Exact marginal match-win identity & sum-to-1 across standard and tiebreak formats
+  for (cfg in list(
+    list(S = 2L, tb = FALSE),
+    list(S = 3L, tb = FALSE),
+    list(S = 4L, tb = TRUE),
+    list(S = 5L, tb = TRUE),
+    list(S = 7L, tb = TRUE)
+  )) {
+    mat <- prob_set_scorelines_exact(
+      p_hold_1 = c(0.60, 0.72),
+      p_hold_2 = c(0.60, 0.54),
+      first_to_sets = cfg$S,
+      first_to_legs = 3L,
+      p_bull_1 = c(0.50, 0.55),
+      tiebreak_deciding_set = cfg$tb
+    )
+    expect_equal(nrow(mat), 2L)
+    expect_equal(ncol(mat), 2L * cfg$S)
+    expect_equal(rowSums(mat), c(1, 1), tolerance = 1e-12)
+
+    p_win_marg <- rowSums(mat[, seq_len(cfg$S), drop = FALSE])
+    p_win_ref  <- prob_match_sets_exact(
+      c(0.60, 0.72), c(0.60, 0.54),
+      first_to_sets = cfg$S, first_to_legs = 3L,
+      p_bull_1 = c(0.50, 0.55), tiebreak_deciding_set = cfg$tb
+    )
+    expect_equal(p_win_marg, p_win_ref, tolerance = 1e-12)
+    # Symmetric equal players with 50/50 bull-off: S-l == l-S
+    expect_equal(unname(mat[1L, seq_len(cfg$S)]), unname(mat[1L, cfg$S + seq_len(cfg$S)]), tolerance = 1e-12)
+  }
+
+  # Monte Carlo convergence across all 6 Bo5 scorelines
+  set.seed(101)
+  n <- 40000L
+  p_h1 <- 0.69; p_h2 <- 0.55; pb <- 0.53
+  exact_bo5 <- prob_set_scorelines_exact(p_h1, p_h2, first_to_sets = 3L, p_bull_1 = pb, tiebreak_deciding_set = FALSE)[1L, ]
+  sim_bo5 <- sim_match_sets_vec(rep(p_h1, n), rep(p_h2, n), first_to_sets = 3L, p_bull_1 = pb,
+                                tiebreak_deciding_set = FALSE, return_scores = TRUE)
+  sim_keys <- paste0(sim_bo5$sets_1, "-", sim_bo5$sets_2)
+  emp_p <- vapply(names(exact_bo5), function(k) mean(sim_keys == k), numeric(1))
+  expect_lt(max(abs(unname(emp_p) - unname(exact_bo5))), 0.01)
+})
+
+test_that("prob_set_scorelines_integrated obeys player-swap symmetry and match_form_sd sweep physics", {
+  p_pos <- prob_set_scorelines_integrated(eta_skill =  0.22, b0 = 0.504, match_form_sd = 0.40, first_to_sets = 4L, tiebreak_deciding_set = TRUE)
+  p_neg <- prob_set_scorelines_integrated(eta_skill = -0.22, b0 = 0.504, match_form_sd = 0.40, first_to_sets = 4L, tiebreak_deciding_set = TRUE)
+  expect_equal(sum(p_pos), 1.0, tolerance = 1e-12)
+  expect_equal(unname(p_pos[1:4]), unname(p_neg[5:8]), tolerance = 1e-12)
+  expect_equal(unname(p_pos[5:8]), unname(p_neg[1:4]), tolerance = 1e-12)
+
+  # Higher match-day form variance increases 3-0 / 0-3 sweep mass and decreases 3-2 / 2-3 decider mass
+  p_iid  <- prob_set_scorelines_integrated(eta_skill = 0.15, b0 = 0.504, match_form_sd = 0.00, first_to_sets = 3L, tiebreak_deciding_set = FALSE)
+  p_form <- prob_set_scorelines_integrated(eta_skill = 0.15, b0 = 0.504, match_form_sd = 0.40, first_to_sets = 3L, tiebreak_deciding_set = FALSE)
+  expect_gt(p_form[["3-0"]] + p_form[["0-3"]], p_iid[["3-0"]] + p_iid[["0-3"]])
+  expect_lt(p_form[["3-2"]] + p_form[["2-3"]], p_iid[["3-2"]] + p_iid[["2-3"]])
+})

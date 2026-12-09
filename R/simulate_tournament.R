@@ -62,7 +62,7 @@ simulate_wc_bracket <- function(draw,
       by = "player_key"
     ) |>
     dplyr::mutate(
-      is_unseen = is.na(avg_skill),
+      is_unseen = is.na(avg_skill) | dplyr::coalesce(n_matches, 0L) <= 0L,
       avg_skill = dplyr::coalesce(avg_skill, default_avg),
       itg_rating = dplyr::coalesce(itg_rating, default_avg),
       rating_sd = dplyr::coalesce(rating_sd, default_sd),

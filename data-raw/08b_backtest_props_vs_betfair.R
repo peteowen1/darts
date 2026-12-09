@@ -288,19 +288,28 @@ cs_mkts <- cs_raw |>
 
 cli_alert_success("Matched {nrow(cs_mkts)} Betfair Set-Play CORRECT_SCORE markets ({min(cs_mkts$match_date)} to {max(cs_mkts$match_date)})")
 
-# Score strictly pre-tournament for each WC/WGP year
+# Score strictly causally for each WC/WGP year (v6.1 Kalman + live momentum + Exact GH DP)
 cs_eval_rows <- list()
-ep_sc <- 0.85
-eta_per_3da <- max(0.08, leg_mod$b_avg + 0.10 * leg_mod$b_bt)
+ep_sc  <- leg_mod$epistemic_scale %||% 0.85
+eta_sc <- leg_mod$eta_scale %||% 1.0
+eta_per_3da <- max(0.08, leg_mod$b_avg + 0.10 * leg_mod$b_bt) * eta_sc
 
 for (yr in sort(unique(cs_mkts$year))) {
   for (tr in sort(unique(cs_mkts$tournament[cs_mkts$year == yr]))) {
-    sub <- cs_mkts |> filter(year == yr, tournament == tr)
+    sub <- cs_mkts |> filter(year == yr, tournament == tr) |> arrange(match_date)
     as_of <- min(sub$match_date) - 1L
-    rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = as_of, leg_model = leg_mod, include_elo = FALSE)
+    rat_base <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = as_of, leg_model = leg_mod, include_elo = FALSE)
+    tourn_m  <- all_m |> filter(year == yr, tournament == tr)
+    is_dido  <- tr %in% DARTS_DEFAULTS$dido_tournaments
 
     for (j in seq_len(nrow(sub))) {
       r <- sub[j, ]
+      prior_t <- tourn_m |> filter(match_date < r$match_date)
+      rat <- if (nrow(prior_t) > 0L) {
+        apply_live_tournament_momentum(rat_base, prior_t, weight = 0.22, cap = 2.5)
+      } else {
+        rat_base
+      }
       r1 <- rat[rat$player_key == r$k1, , drop = FALSE]
       r2 <- rat[rat$player_key == r$k2, , drop = FALSE]
       avg1 <- if (nrow(r1) > 0L) r1$avg_skill[1] else 83.0
@@ -316,25 +325,22 @@ for (yr in sort(unique(cs_mkts$year))) {
       sd1  <- if (nrow(r1) > 0L) r1$rating_sd[1] else 4.5
       sd2  <- if (nrow(r2) > 0L) r2$rating_sd[1] else 4.5
 
-      eta <- leg_mod$b_avg * (avg1 - avg2) + leg_mod$b_bt * (bt1 - bt2) +
-        0.015 * (stg1 - stg2) + 0.60 * (cva1 - cva2) + 0.010 * (maj1 - maj2)
-      tot_sd <- sqrt(0.40^2 + (ep_sc * eta_per_3da)^2 * (sd1^2 + sd2^2))
+      eta <- eta_sc * (
+        leg_mod$b_avg * (avg1 - avg2) + leg_mod$b_bt * (bt1 - bt2) +
+          0.015 * (stg1 - stg2) + 0.60 * (cva1 - cva2) + 0.010 * (maj1 - maj2)
+      )
+      ft <- as.integer(r$first_to)
+      msd_sets <- (leg_mod$match_form_sd_sets %||% 0.40) * (3 / max(3, ft))^0.175
+      tot_sd <- sqrt(msd_sets^2 + (ep_sc * eta_per_3da)^2 * (sd1^2 + sd2^2))
 
-      set.seed(2026L + j)
-      n_sim <- 4000L
-      sh <- rnorm(n_sim, 0, tot_sd)
-      ph1 <- plogis(leg_mod$b0 + eta + sh)
-      ph2 <- plogis(leg_mod$b0 - eta - sh)
-      pb  <- pmin(0.60, pmax(0.40, plogis(0.22 * (eta + sh))))
-      ft  <- as.integer(r$first_to)
-      sim_s <- sim_match_sets_vec(ph1, ph2, first_to_sets = ft, first_to_legs = 3L,
-                                  p_bull_1 = pb, tiebreak_deciding_set = (ft >= 4L), return_scores = TRUE)
+      sc_p <- prob_set_scorelines_integrated(
+        eta_skill = eta, b0 = leg_mod$b0, match_form_sd = tot_sd,
+        first_to_sets = ft, first_to_legs = 3L,
+        tiebreak_deciding_set = (!is_dido) && (ft >= 4L)
+      )
 
       runners <- cs_raw |> filter(market_id == r$market_id)
-      k_n <- nrow(runners)
-      mod_p <- vapply(seq_len(k_n), function(idx) {
-        (sum(sim_s$sets_1 == runners$s1_txt[idx] & sim_s$sets_2 == runners$s2_txt[idx]) + 0.5) / (n_sim + 0.5 * k_n)
-      }, numeric(1))
+      mod_p <- unname(sc_p[paste0(runners$s1_txt, "-", runners$s2_txt)])
       mod_p <- mod_p / sum(mod_p)
 
       runners <- runners |> mutate(mod_p = mod_p, first_to = ft, tournament = tr, year = yr)

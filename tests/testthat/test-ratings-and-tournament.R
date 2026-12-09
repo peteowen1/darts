@@ -148,3 +148,29 @@ test_that("compute_kalman_3da adapts faster after layoffs and integrates cleanly
   r <- estimate_player_ratings(m, as_of_date = as.Date("2026-06-03"), include_elo = FALSE)
   expect_true(all(c("avg_skill", "avg_skill_2h", "kalman_3da", "kalman_sd") %in% names(r)))
 })
+test_that("simulate_wc_bracket flags backfilled n_matches == 0 qualifiers as is_unseen = TRUE", {
+  draw <- tibble::tibble(
+    slot = 1:128,
+    quarter = as.integer(ceiling((1:128) / 32)),
+    section = as.integer(ceiling((1:128) / 16)),
+    r1_match = as.integer(ceiling((1:128) / 2)),
+    seed = ifelse(1:128 <= 32, 1:128, NA_integer_),
+    player_name = sprintf("Player %03d", 1:128),
+    player_key = sprintf("player %03d", 1:128)
+  )
+  ratings <- tibble::tibble(
+    player_key = draw$player_key,
+    player_name = draw$player_name,
+    itg_rating = c(seq(102, 79, length.out = 127), 83.0),
+    rating_sd = c(rep(1.2, 127), 4.5),
+    elo = c(seq(1750, 1300, length.out = 127), 1340),
+    avg_skill = c(seq(102, 79, length.out = 127), 83.0),
+    scoring_skill = rep(95, 128),
+    finishing_cva = rep(0, 128),
+    n_matches = c(rep(40L, 127), 0L),
+    eff_legs_total = c(rep(200, 127), 0)
+  )
+  sim <- simulate_wc_bracket(draw, ratings, n_sims = 500L, seed = 99L)
+  expect_false(sim$summary$is_unseen[sim$summary$player_key == "player 001"])
+  expect_true(sim$summary$is_unseen[sim$summary$player_key == "player 128"])
+})

@@ -513,7 +513,7 @@ for (i in seq_len(nrow(bf_book))) {
         } else if (sel_key == mhit$p2_key[1] && row$handicap == 1.5) {
           mod_p <- mhit$p_p2_plus_15_sets[1]
         } else {
-          # Exact set-play simulation for any other handicap line (e.g. +1.5 P1, -2.5/+2.5)
+          # Exact GH set-play scorelines for any other handicap line (e.g. +1.5 P1, -2.5/+2.5)
           other_key <- if (sel_key == ev_keys[1]) ev_keys[2] else ev_keys[1]
           r1 <- rat_df[rat_df$player_key == sel_key, , drop = FALSE]
           r2 <- rat_df[rat_df$player_key == other_key, , drop = FALSE]
@@ -526,13 +526,13 @@ for (i in seq_len(nrow(bf_book))) {
           )
           fsd <- sqrt(leg_mod$match_form_sd_sets^2 + (ep_sc * eta_per_3da)^2 *
                         ((if (nrow(r1)) r1$rating_sd[1] else 4.5)^2 + (if (nrow(r2)) r2$rating_sd[1] else 4.5)^2))
-          set.seed(4000L + i)
-          sh <- rnorm(4000L, 0, fsd)
-          sim_s <- sim_match_sets_vec(plogis(leg_mod$b0 + eta + sh), plogis(leg_mod$b0 - eta - sh),
-                                      first_to_sets = 3L, first_to_legs = 3L,
-                                      p_bull_1 = pmin(0.60, pmax(0.40, plogis(0.22 * (eta + sh)))),
-                                      tiebreak_deciding_set = FALSE, return_scores = TRUE)
-          mod_p <- mean((sim_s$sets_1 - sim_s$sets_2 + row$handicap) > 0)
+          sc_p <- prob_set_scorelines_integrated(
+            eta_skill = eta, b0 = leg_mod$b0, match_form_sd = fsd,
+            first_to_sets = 3L, first_to_legs = 3L, tiebreak_deciding_set = FALSE
+          )
+          sc_parts <- strsplit(names(sc_p), "-", fixed = TRUE)
+          sc_margin <- vapply(sc_parts, function(x) as.integer(x[1]) - as.integer(x[2]), integer(1))
+          mod_p <- sum(sc_p[(sc_margin + row$handicap) > 0])
         }
       }
     }
@@ -558,16 +558,15 @@ for (i in seq_len(nrow(bf_book))) {
             0.60  * ((if (nrow(r1)) r1$finishing_cva[1] else 0) - (if (nrow(r2)) r2$finishing_cva[1] else 0)) +
             0.010 * ((if (nrow(r1)) r1$major_exp[1] else 0) - (if (nrow(r2)) r2$major_exp[1] else 0))
         )
-        fsd <- sqrt(leg_mod$match_form_sd_sets^2 + (ep_sc * eta_per_3da)^2 *
+        msd_sets <- leg_mod$match_form_sd_sets * (3 / max(3, ft_s))^0.175
+        fsd <- sqrt(msd_sets^2 + (ep_sc * eta_per_3da)^2 *
                       ((if (nrow(r1)) r1$rating_sd[1] else 4.5)^2 + (if (nrow(r2)) r2$rating_sd[1] else 4.5)^2))
-        # Seed deterministically by market_id so all scorelines of the same match share one consistent distribution
-        set.seed(sum(utf8ToInt(row$market_id)))
-        sh <- rnorm(4000L, 0, fsd)
-        sim_s <- sim_match_sets_vec(plogis(leg_mod$b0 + eta + sh), plogis(leg_mod$b0 - eta - sh),
-                                    first_to_sets = ft_s, first_to_legs = 3L,
-                                    p_bull_1 = pmin(0.60, pmax(0.40, plogis(0.22 * (eta + sh)))),
-                                    tiebreak_deciding_set = (ft_s >= 4L), return_scores = TRUE)
-        mod_p <- (sum(sim_s$sets_1 == s1_t & sim_s$sets_2 == s2_t) + 0.5) / (4000 + 0.5 * 2 * ft_s)
+        sc_p <- prob_set_scorelines_integrated(
+          eta_skill = eta, b0 = leg_mod$b0, match_form_sd = fsd,
+          first_to_sets = ft_s, first_to_legs = 3L,
+          tiebreak_deciding_set = (ft_s >= 4L)
+        )
+        mod_p <- unname(sc_p[paste0(s1_t, "-", s2_t)])
         h1 <- sim_lut[sim_lut$player_key == ev_keys[1], , drop = FALSE]
         h2 <- sim_lut[sim_lut$player_key == ev_keys[2], , drop = FALSE]
         if (nrow(h1) >= 1L) { qtr <- h1$quarter[1]; n_m <- h1$n_matches[1]; unseen <- isTRUE(h1$is_unseen[1]) }
