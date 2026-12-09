@@ -124,3 +124,27 @@ test_that("wc_pairwise_matrix scales monotonically from Bo5 to Bo13 and live 3DA
   s_hot  <- simulate_wc_bracket(draw, ratings, n_sims = 4000L, completed_results = res_hot,  seed = 7L)
   expect_gt(s_hot$summary$p_Winner[1], s_cold$summary$p_Winner[1])
 })
+
+test_that("compute_kalman_3da adapts faster after layoffs and integrates cleanly into estimate_player_ratings", {
+  m <- tibble::tibble(
+    match_id = sprintf("k%02d", 1:12),
+    match_date = c(as.Date("2025-01-01") + 0:9, as.Date("2026-06-01"), as.Date("2026-06-02")),
+    tier = rep("major_tv", 12),
+    p1_key = rep("alpha", 12), p1_name = rep("Alpha", 12),
+    p2_key = rep("beta", 12),  p2_name = rep("Beta", 12),
+    p1_score = rep(6L, 12), p2_score = rep(4L, 12),
+    p1_avg = c(rep(90.0, 10), 106.0, 106.0),
+    p2_avg = rep(88.0, 12)
+  )
+  k_short <- compute_kalman_3da(m, as_of_date = as.Date("2026-06-03"))
+  k_long  <- compute_kalman_3da(m, as_of_date = as.Date("2026-12-01"))
+  a_short <- k_short[k_short$player_key == "alpha", ]
+  a_long  <- k_long[k_long$player_key == "alpha", ]
+  # Breakout 106.0 after 17-month layoff pulls Kalman mean sharply above 90.0
+  expect_gt(a_short$kalman_3da, 95.0)
+  # Uncertainty inflates over a 6-month layoff
+  expect_gt(a_long$kalman_sd, a_short$kalman_sd)
+  # Integrated estimate_player_ratings exposes avg_skill_2h + kalman_3da
+  r <- estimate_player_ratings(m, as_of_date = as.Date("2026-06-03"), include_elo = FALSE)
+  expect_true(all(c("avg_skill", "avg_skill_2h", "kalman_3da", "kalman_sd") %in% names(r)))
+})
