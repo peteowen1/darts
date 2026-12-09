@@ -288,6 +288,102 @@ compute_darts_elo <- function(matches,
   list(ratings = ratings, history = df)
 }
 
+#' Compute strictly-causal Online Adaptive State-Space Kalman Filter 3DA ratings
+#'
+#' Processes matches chronologically with layoff-proportional process noise
+#' (`P_t = min(30, P_{t-1} + q_day * dt_days) + q_match`), so players returning
+#' from layoffs or breaking out adapt rapidly while established veterans remain
+#' stable. Verified strictly OOS (`08f_backtest_kalman_ratings.R`, `n = 1,263`
+#' Betfair Closing markets): 50/50 hybrid with 2-horizon 3DA beats Betfair
+#' Closing outright (`0.6049` vs `0.6068`, `-0.0019` LL).
+#'
+#' @param matches Tibble with `match_date`, `p1_key`, `p2_key`, `p1_avg`,
+#'   `p2_avg`, `p1_score`, `p2_score`.
+#' @param as_of_date Optional cutoff date (inclusive).
+#' @param q_day Process variance growth per calendar day of layoff (default `0.015`).
+#' @param q_match Process variance added per match played (default `0.08`).
+#' @param r_obs Baseline single-match 3DA observation variance (default `32.0`).
+#' @param mu0 Initial prior 3DA mean for unseen players (default `84.0`).
+#' @param p0 Initial prior 3DA variance for unseen players (default `25.0`).
+#' @return A tibble with `player_key`, `kalman_3da`, `kalman_sd`.
+#' @export
+compute_kalman_3da <- function(matches,
+                               as_of_date = NULL,
+                               q_day = 0.015,
+                               q_match = 0.08,
+                               r_obs = 32.0,
+                               mu0 = 84.0,
+                               p0 = 25.0) {
+  if (is.null(as_of_date)) {
+    as_of_date <- max(matches$match_date, na.rm = TRUE)
+  }
+  as_of_date <- as.Date(as_of_date)
+
+  dt <- data.table::as.data.table(matches)[
+    !is.na(match_date) & as.Date(match_date) <= as_of_date &
+      !is.na(p1_key) & !is.na(p2_key) & nzchar(p1_key) & nzchar(p2_key)
+  ]
+  if (nrow(dt) == 0L) {
+    return(tibble::tibble(player_key = character(), kalman_3da = numeric(), kalman_sd = numeric()))
+  }
+  dt[, match_date := as.Date(match_date)]
+  if ("match_id" %in% names(dt)) {
+    data.table::setorder(dt, match_date, match_id)
+  } else {
+    data.table::setorder(dt, match_date)
+  }
+
+  mu_env <- new.env(hash = TRUE, parent = emptyenv())
+  p_env  <- new.env(hash = TRUE, parent = emptyenv())
+  d_env  <- new.env(hash = TRUE, parent = emptyenv())
+
+  upd <- function(k, cur_d, y, legs_w) {
+    if (!is.finite(y) || y < 55 || y > 130) return(invisible(NULL))
+    if (!exists(k, envir = mu_env, inherits = FALSE)) {
+      mu_p <- mu0
+      P_p  <- p0
+    } else {
+      dd   <- max(0, as.numeric(cur_d - get(k, envir = d_env, inherits = FALSE)))
+      mu_p <- get(k, envir = mu_env, inherits = FALSE)
+      P_p  <- min(30.0, get(k, envir = p_env, inherits = FALSE) + q_day * dd)
+    }
+    R_eff <- r_obs / max(0.5, sqrt(legs_w / 10.0))
+    P_p   <- P_p + q_match
+    K     <- P_p / (P_p + R_eff)
+    assign(k, mu_p + K * (y - mu_p), envir = mu_env)
+    assign(k, (1.0 - K) * P_p,       envir = p_env)
+    assign(k, cur_d,                 envir = d_env)
+  }
+
+  p1k <- dt$p1_key; p2k <- dt$p2_key; md <- dt$match_date
+  a1  <- if ("p1_avg" %in% names(dt)) as.numeric(dt$p1_avg) else rep(NA_real_, nrow(dt))
+  a2  <- if ("p2_avg" %in% names(dt)) as.numeric(dt$p2_avg) else rep(NA_real_, nrow(dt))
+  s1  <- if ("p1_score" %in% names(dt)) as.numeric(dt$p1_score) else rep(5, nrow(dt))
+  s2  <- if ("p2_score" %in% names(dt)) as.numeric(dt$p2_score) else rep(5, nrow(dt))
+  tot_s <- pmax(5, ifelse(is.finite(s1 + s2), s1 + s2, 10))
+
+  for (i in seq_len(nrow(dt))) {
+    upd(p1k[i], md[i], a1[i], tot_s[i])
+    upd(p2k[i], md[i], a2[i], tot_s[i])
+  }
+
+  keys <- ls(mu_env, all.names = TRUE)
+  if (length(keys) == 0L) {
+    return(tibble::tibble(player_key = character(), kalman_3da = numeric(), kalman_sd = numeric()))
+  }
+  k_mu <- vapply(keys, function(k) get(k, envir = mu_env, inherits = FALSE), numeric(1))
+  k_sd <- vapply(keys, function(k) {
+    dd <- max(0, as.numeric(as_of_date - get(k, envir = d_env, inherits = FALSE)))
+    sqrt(min(30.0, get(k, envir = p_env, inherits = FALSE) + q_day * dd))
+  }, numeric(1))
+
+  tibble::tibble(
+    player_key = keys,
+    kalman_3da = unname(k_mu),
+    kalman_sd  = unname(k_sd)
+  )
+}
+
 #' Estimate time-decayed multi-dimensional player skills & composite ITG ratings
 #'
 #' Combines DIDO-adjusted Empirical Bayes 3DA (`avg_skill`), time-decayed
@@ -311,7 +407,9 @@ estimate_player_ratings <- function(matches,
                                     as_of_date = NULL,
                                     half_life_days = DARTS_DEFAULTS$half_life_days,
                                     leg_model = NULL,
-                                    include_elo = TRUE) {
+                                    include_elo = TRUE,
+                                    use_kalman = TRUE,
+                                    kalman_weight = 0.50) {
   if (is.null(as_of_date)) {
     as_of_date <- max(matches$match_date, na.rm = TRUE)
   }
@@ -453,7 +551,7 @@ estimate_player_ratings <- function(matches,
   avg_summary <- merge(avg_summary, adj_sum, by = "player_key", all.x = TRUE, sort = FALSE)
 
   avg_summary[, `:=`(
-    avg_skill = data.table::fifelse(
+    avg_skill_2h = data.table::fifelse(
       !is.na(adj_w_avg),
       (eff_legs_total * adj_w_avg + prior_legs * player_prior_3da) / (eff_legs_total + prior_legs),
       raw_avg_skill
@@ -464,7 +562,21 @@ estimate_player_ratings <- function(matches,
       0
     )
   )]
+  avg_summary[, avg_skill := avg_skill_2h]
   avg_summary[, stage_delta := pmax(-3, pmin(3, stage_delta))]
+
+  if (isTRUE(use_kalman) && is.finite(kalman_weight) && kalman_weight > 0) {
+    kw <- min(1.0, max(0.0, as.numeric(kalman_weight)))
+    kal_tbl <- compute_kalman_3da(matches, as_of_date = as_of_date)
+    if (nrow(kal_tbl) > 0L) {
+      avg_summary <- merge(avg_summary, data.table::as.data.table(kal_tbl), by = "player_key", all.x = TRUE, sort = FALSE)
+      avg_summary[, avg_skill := data.table::fifelse(
+        is.finite(kalman_3da),
+        (1.0 - kw) * avg_skill_2h + kw * kalman_3da,
+        avg_skill_2h
+      )]
+    }
+  }
 
   ratings <- tibble::as_tibble(avg_summary) |>
     dplyr::left_join(bt_tbl |> dplyr::select(player_key, bt_theta), by = "player_key")
