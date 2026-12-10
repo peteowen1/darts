@@ -48,6 +48,7 @@ simulate_wc_bracket <- function(draw,
 
   # Ensure optional columns exist in ratings
   if (!("stage_delta" %in% names(ratings))) ratings$stage_delta <- 0
+  if (!("stage_split_eb" %in% names(ratings))) ratings$stage_split_eb <- 0
   if (!("bt_theta" %in% names(ratings))) ratings$bt_theta <- (ratings$itg_rating - 88) * 0.10
   if (!("major_exp" %in% names(ratings))) {
     ratings$major_exp <- if ("n_major_matches" %in% names(ratings)) log1p(dplyr::coalesce(ratings$n_major_matches, 0)) else 0
@@ -58,7 +59,7 @@ simulate_wc_bracket <- function(draw,
     dplyr::left_join(
       ratings |>
         dplyr::select(player_key, itg_rating, rating_sd, bt_theta, elo, avg_skill,
-                      scoring_skill, finishing_cva, stage_delta, major_exp, n_matches, eff_legs_total),
+                      scoring_skill, finishing_cva, stage_delta, stage_split_eb, major_exp, n_matches, eff_legs_total),
       by = "player_key"
     ) |>
     dplyr::mutate(
@@ -70,6 +71,7 @@ simulate_wc_bracket <- function(draw,
       elo = dplyr::coalesce(elo, 1340),
       finishing_cva = dplyr::coalesce(finishing_cva, 0),
       stage_delta = dplyr::coalesce(stage_delta, 0),
+      stage_split_eb = dplyr::coalesce(stage_split_eb, 0),
       major_exp = dplyr::coalesce(major_exp, 0),
       pre_avg_skill = avg_skill,
       live_n = 0L,
@@ -151,8 +153,11 @@ simulate_wc_bracket <- function(draw,
 
   # Rao-Blackwellized round simulation: precompute exact 1D match-win LUT per round
   # Conditional on eta_mat[, s], independent per-match form noise + leg-by-leg play
-  # collapses exactly to Bernoulli(f_rd(eta_diff)) — ~50-100x faster, identical distribution!
+  # collapses exactly to Bernoulli(f_rd(eta_diff)) - ~50-100x faster, identical distribution!
   col_offsets <- (seq_len(n_sims) - 1L) * 128L
+  ss_beta <- model$stage_split_beta %||% 0.0
+  use_ss  <- is.finite(ss_beta) && ss_beta != 0.0
+  ss_vec  <- dr$stage_split_eb
 
   for (rd in 1:7) {
     n_matches <- nrow(alive) / 2L
@@ -190,6 +195,14 @@ simulate_wc_bracket <- function(draw,
       off_mat <- rep(col_offsets, each = length(unlocked_m))
       eta_diff <- eta_mat[as.integer(u_p1) + off_mat] - eta_mat[as.integer(u_p2) + off_mat]
       p_win <- stats::approx(lut$x, lut$y, xout = eta_diff, rule = 2)$y
+      if (use_ss) {
+        p_win <- adjust_darts_stage_split(
+          p_win,
+          stage_split_1 = ss_vec[as.integer(u_p1)],
+          stage_split_2 = ss_vec[as.integer(u_p2)],
+          stage_split_beta = ss_beta
+        )
+      }
       p1_won <- stats::runif(length(p_win)) < p_win
       next_alive[unlocked_m, ] <- ifelse(p1_won, u_p1, u_p2)
     }
@@ -311,6 +324,14 @@ simulate_wc_bracket <- function(draw,
     p_bull_1 = lp1$p_bull_1,
     tiebreak_deciding_set = fmt1$tiebreak_deciding_set
   )
+  if (use_ss) {
+    p1_exact_r1 <- adjust_darts_stage_split(
+      p1_exact_r1,
+      stage_split_1 = dr$stage_split_eb[i1_all],
+      stage_split_2 = dr$stage_split_eb[i2_all],
+      stage_split_beta = ss_beta
+    )
+  }
   r1_done <- vapply(seq_len(64L), function(m) !is.null(r1_completed_map[[as.character(m)]]), logical(1))
   r1_wkey <- vapply(seq_len(64L), function(m) {
     info <- r1_completed_map[[as.character(m)]]

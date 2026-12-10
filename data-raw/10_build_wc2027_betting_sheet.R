@@ -318,9 +318,13 @@ half_probs <- tibble::tibble(
   )
 )
 
-# Helper: dynamic Model v6 match win prob (for any R2+ match not in R1 matchups table)
-ep_sc  <- leg_mod$epistemic_scale %||% 0.85
-eta_sc <- leg_mod$eta_scale %||% 1.0
+# Helper: dynamic production match win prob (for any R2+ match not in R1 matchups table)
+ep_sc   <- leg_mod$epistemic_scale %||% 0.85
+eta_sc  <- leg_mod$eta_scale %||% 1.0
+b_stg   <- leg_mod$b_stage %||% 0.0
+b_cva   <- leg_mod$b_cva %||% 0.60
+b_maj   <- leg_mod$b_major_exp %||% 0.010
+ss_beta <- leg_mod$stage_split_beta %||% 0.0
 eta_per_3da <- max(0.08, leg_mod$b_avg + 0.10 * leg_mod$b_bt) * eta_sc
 
 calc_pair_win_prob <- function(k1, k2, first_to_sets = 3L, match_date = NULL) {
@@ -332,6 +336,8 @@ calc_pair_win_prob <- function(k1, k2, first_to_sets = 3L, match_date = NULL) {
   bt2  <- if (nrow(r2) > 0L) r2$bt_theta[1] else -0.35
   stg1 <- if (nrow(r1) > 0L) r1$stage_delta[1] else 0
   stg2 <- if (nrow(r2) > 0L) r2$stage_delta[1] else 0
+  ss1  <- if (nrow(r1) > 0L && "stage_split_eb" %in% names(r1) && is.finite(r1$stage_split_eb[1])) r1$stage_split_eb[1] else 0
+  ss2  <- if (nrow(r2) > 0L && "stage_split_eb" %in% names(r2) && is.finite(r2$stage_split_eb[1])) r2$stage_split_eb[1] else 0
   cva1 <- if (nrow(r1) > 0L) r1$finishing_cva[1] else 0
   cva2 <- if (nrow(r2) > 0L) r2$finishing_cva[1] else 0
   maj1 <- if (nrow(r1) > 0L) r1$major_exp[1] else 0
@@ -341,7 +347,7 @@ calc_pair_win_prob <- function(k1, k2, first_to_sets = 3L, match_date = NULL) {
 
   eta <- eta_sc * (
     leg_mod$b_avg * (avg1 - avg2) + leg_mod$b_bt * (bt1 - bt2) +
-      0.015 * (stg1 - stg2) + 0.60 * (cva1 - cva2) + 0.010 * (maj1 - maj2)
+      b_stg * (stg1 - stg2) + b_cva * (cva1 - cva2) + b_maj * (maj1 - maj2)
   )
   fsd <- sqrt(leg_mod$match_form_sd_sets^2 + (ep_sc * eta_per_3da)^2 * (sd1^2 + sd2^2))
   p_raw <- prob_match_integrated(
@@ -349,6 +355,9 @@ calc_pair_win_prob <- function(k1, k2, first_to_sets = 3L, match_date = NULL) {
     format = "sets", first_to = first_to_sets, first_to_legs = 3L,
     tiebreak_deciding_set = (first_to_sets >= 4L)
   )
+  if (is.finite(ss_beta) && ss_beta != 0.0) {
+    p_raw <- adjust_darts_stage_split(p_raw, stage_split_1 = ss1, stage_split_2 = ss2, stage_split_beta = ss_beta)
+  }
   # Apply OOS-validated schedule context (B2B turnaround fatigue & on-site acclimation) when live WC match dates exist
   if (length(live_wc_sched) > 0L && !is.null(match_date) && !is.na(match_date)) {
     md <- as.Date(match_date)
@@ -480,7 +489,7 @@ for (i in seq_len(nrow(bf_book))) {
       }
     }
 
-  # --- CASE 4: MOST 180S (3-WAY) ---
+  # --- CASE 4: MOST 180S (3-WAY, v7.1 Coupled NB-GH) ---
   } else if (mt == "MOST_180S" || grepl("most 180", mn)) {
     category <- "Match Props"
     ev_keys <- parse_ev(row$event)
@@ -496,6 +505,33 @@ for (i in seq_len(nrow(bf_book))) {
         } else if (sel_key == mhit$p2_key[1]) {
           mod_p <- mhit$p_most_180_2[1]
         }
+      } else {
+        # Dynamic R2+ Most-180s pricing via v7.1 predict_most_180s_coupled()
+        r1 <- rat_df[rat_df$player_key == ev_keys[1], , drop = FALSE]
+        r2 <- rat_df[rat_df$player_key == ev_keys[2], , drop = FALSE]
+        avg1_m <- if (nrow(r1) > 0L && is.finite(r1$avg_skill[1])) r1$avg_skill[1] else 83.0
+        avg2_m <- if (nrow(r2) > 0L && is.finite(r2$avg_skill[1])) r2$avg_skill[1] else 83.0
+        r180_1 <- if (nrow(r1) > 0L && is.finite(r1$rate_180[1])) r1$rate_180[1] else pmin(0.14, pmax(0.005, 0.045 + 0.0035 * (avg1_m - 88)))
+        r180_2 <- if (nrow(r2) > 0L && is.finite(r2$rate_180[1])) r2$rate_180[1] else pmin(0.14, pmax(0.005, 0.045 + 0.0035 * (avg2_m - 88)))
+        # Approximate 4.5 scoring visits per leg in 501 set play, using default wc_sets_mult = 0.72
+        m_dt <- if (!is.null(row$start_posix) && !is.na(row$start_posix)) as.Date(row$start_posix, tz = "UTC") else Sys.Date()
+        p1_dyn <- calc_pair_win_prob(ev_keys[1], ev_keys[2], first_to_sets = 4L, match_date = m_dt)
+        eta_dyn <- stats::qlogis(pmin(0.999, pmax(0.001, p1_dyn))) * 0.25
+        c180_dyn <- predict_most_180s_coupled(
+          rate1_per_leg = max(0.02, r180_1 * 4.5),
+          rate2_per_leg = max(0.02, r180_2 * 4.5),
+          eta_skill = eta_dyn, b0 = leg_mod$b0,
+          first_to = 4L, is_sets = TRUE, double_in = FALSE,
+          match_form_sd = leg_mod$match_form_sd_sets %||% 0.35
+        )
+        if (grepl("tie|draw", sel, ignore.case = TRUE)) {
+          mod_p <- unname(c180_dyn["p_most_180_tie"])
+        } else if (sel_key == ev_keys[1]) {
+          mod_p <- unname(c180_dyn["p_most_180_1"])
+        } else if (sel_key == ev_keys[2]) {
+          mod_p <- unname(c180_dyn["p_most_180_2"])
+        }
+        extra_note <- "R2+ Coupled 180s"
       }
     }
 
@@ -520,9 +556,9 @@ for (i in seq_len(nrow(bf_book))) {
           eta <- eta_sc * (
             leg_mod$b_avg * ((if (nrow(r1)) r1$avg_skill[1] else 83) - (if (nrow(r2)) r2$avg_skill[1] else 83)) +
               leg_mod$b_bt * ((if (nrow(r1)) r1$bt_theta[1] else -0.35) - (if (nrow(r2)) r2$bt_theta[1] else -0.35)) +
-              0.015 * ((if (nrow(r1)) r1$stage_delta[1] else 0) - (if (nrow(r2)) r2$stage_delta[1] else 0)) +
-              0.60  * ((if (nrow(r1)) r1$finishing_cva[1] else 0) - (if (nrow(r2)) r2$finishing_cva[1] else 0)) +
-              0.010 * ((if (nrow(r1)) r1$major_exp[1] else 0) - (if (nrow(r2)) r2$major_exp[1] else 0))
+              b_stg * ((if (nrow(r1)) r1$stage_delta[1] else 0) - (if (nrow(r2)) r2$stage_delta[1] else 0)) +
+              b_cva * ((if (nrow(r1)) r1$finishing_cva[1] else 0) - (if (nrow(r2)) r2$finishing_cva[1] else 0)) +
+              b_maj * ((if (nrow(r1)) r1$major_exp[1] else 0) - (if (nrow(r2)) r2$major_exp[1] else 0))
           )
           fsd <- sqrt(leg_mod$match_form_sd_sets^2 + (ep_sc * eta_per_3da)^2 *
                         ((if (nrow(r1)) r1$rating_sd[1] else 4.5)^2 + (if (nrow(r2)) r2$rating_sd[1] else 4.5)^2))
@@ -554,9 +590,9 @@ for (i in seq_len(nrow(bf_book))) {
         eta <- eta_sc * (
           leg_mod$b_avg * ((if (nrow(r1)) r1$avg_skill[1] else 83) - (if (nrow(r2)) r2$avg_skill[1] else 83)) +
             leg_mod$b_bt * ((if (nrow(r1)) r1$bt_theta[1] else -0.35) - (if (nrow(r2)) r2$bt_theta[1] else -0.35)) +
-            0.015 * ((if (nrow(r1)) r1$stage_delta[1] else 0) - (if (nrow(r2)) r2$stage_delta[1] else 0)) +
-            0.60  * ((if (nrow(r1)) r1$finishing_cva[1] else 0) - (if (nrow(r2)) r2$finishing_cva[1] else 0)) +
-            0.010 * ((if (nrow(r1)) r1$major_exp[1] else 0) - (if (nrow(r2)) r2$major_exp[1] else 0))
+            b_stg * ((if (nrow(r1)) r1$stage_delta[1] else 0) - (if (nrow(r2)) r2$stage_delta[1] else 0)) +
+            b_cva * ((if (nrow(r1)) r1$finishing_cva[1] else 0) - (if (nrow(r2)) r2$finishing_cva[1] else 0)) +
+            b_maj * ((if (nrow(r1)) r1$major_exp[1] else 0) - (if (nrow(r2)) r2$major_exp[1] else 0))
         )
         msd_sets <- leg_mod$match_form_sd_sets * (3 / max(3, ft_s))^0.175
         fsd <- sqrt(msd_sets^2 + (ep_sc * eta_per_3da)^2 *
@@ -973,7 +1009,7 @@ whatif_slots <- sim_df |>
   mutate(
     base_eta = round(eta_sc * (
       leg_mod$b_avg * avg_skill + leg_mod$b_bt * bt_theta +
-        0.015 * stage_delta + 0.60 * finishing_cva + 0.010 * major_exp
+        b_stg * stage_delta + b_cva * finishing_cva + b_maj * major_exp
     ), 5)
   ) |>
   transmute(

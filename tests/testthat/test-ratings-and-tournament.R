@@ -228,4 +228,35 @@ test_that("compute_stage_split_eb and adjust_darts_stage_split respect causality
 
   pw_ss <- wc_pairwise_matrix(rat, rat, model = mod_ss, max_players = 2L)
   expect_equal(round(pm_ss$p_win_1, 4), pw_ss$p_bo5)
+
+  # Verify simulate_wc_bracket honors model$stage_split_beta in R1 exact and MC title probs
+  draw_ss <- tibble::tibble(
+    slot = 1:128,
+    quarter = as.integer(ceiling((1:128) / 32)),
+    section = as.integer(ceiling((1:128) / 16)),
+    r1_match = as.integer(ceiling((1:128) / 2)),
+    seed = ifelse(1:128 <= 32, 1:128, NA_integer_),
+    player_name = sprintf("Player %03d", 1:128),
+    player_key = sprintf("player %03d", 1:128)
+  )
+  rat_ss <- tibble::tibble(
+    player_key = draw_ss$player_key,
+    player_name = draw_ss$player_name,
+    itg_rating = rep(92.0, 128),
+    rating_sd = rep(1.2, 128),
+    bt_theta = rep(0.5, 128),
+    elo = rep(1600, 128),
+    avg_skill = rep(92.0, 128),
+    scoring_skill = rep(96.0, 128),
+    finishing_cva = rep(0, 128),
+    stage_delta = rep(0, 128),
+    stage_split_eb = c(3.0, -3.0, rep(0, 126)),
+    major_exp = rep(2, 128),
+    n_matches = rep(40L, 128),
+    eff_legs_total = rep(200, 128)
+  )
+  sim_base <- simulate_wc_bracket(draw_ss, rat_ss, model = mod_base, n_sims = 4000L, uncertainty_scale = 0.0, seed = 42L)
+  sim_ss   <- simulate_wc_bracket(draw_ss, rat_ss, model = mod_ss,   n_sims = 4000L, uncertainty_scale = 0.0, seed = 42L)
+  expect_gt(sim_ss$r1_matchups$p1_win_exact[1], sim_base$r1_matchups$p1_win_exact[1] + 0.08)
+  expect_gt(sim_ss$summary$p_Winner[1], sim_base$summary$p_Winner[1])
 })
