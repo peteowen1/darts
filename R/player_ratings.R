@@ -403,6 +403,11 @@ compute_kalman_3da <- function(matches,
 #' @param include_elo Logical; if `TRUE` (default), computes chronological dynamic
 #'   Elo alongside Ridge Bradley-Terry. Set to `FALSE` inside expanding-window
 #'   backtests for a ~5-10x speedup (Model v6 uses `bt_theta`, not `elo`).
+#' @param use_kalman Logical; if `TRUE` (default), blends `avg_skill` with the
+#'   strictly-causal Online Adaptive Kalman 3DA estimate from
+#'   [compute_kalman_3da()]. Set to `FALSE` for pure 2-horizon 30d/150d v6 ratings.
+#' @param kalman_weight Blend weight in `[0, 1]` applied to `kalman_3da` when
+#'   `use_kalman = TRUE` (default `0.50`).
 #' @return A tibble with one row per player.
 #' @export
 estimate_player_ratings <- function(matches,
