@@ -37,7 +37,10 @@ A tibble with \code{player_key}, \code{kalman_3da}, \code{kalman_sd}.
 Processes matches chronologically with layoff-proportional process noise
 (\verb{P_t = min(30, P_\{t-1\} + q_day * dt_days) + q_match}), so players returning
 from layoffs or breaking out adapt rapidly while established veterans remain
-stable. Verified strictly OOS (\verb{08f_backtest_kalman_ratings.R}, \verb{n = 1,263}
-Betfair Closing markets): 50/50 hybrid with 2-horizon 3DA beats Betfair
-Closing outright (\code{0.6049} vs \code{0.6068}, \code{-0.0019} LL).
+stable. Fair apples-to-apples benchmark (\verb{08f_backtest_kalman_ratings.R},
+\verb{n = 1,263} Betfair Closing markets, both arms \verb{as_of_date = d - 1}):
+50/50 hybrid with 2-horizon 3DA shows a directional, non-significant lift over
+fresh v6 (\code{0.60450} vs \code{0.60560}, \code{dLL = -0.00110}, 95\% bootstrap
+CI \code{[-0.00353, +0.00129]}, \code{p = 0.4005}; vs Betfair Close
+\code{0.60683}, \code{dLL = -0.00233}, 95\% CI \code{[-0.00981, +0.00468]}).
 }

@@ -293,9 +293,12 @@ compute_darts_elo <- function(matches,
 #' Processes matches chronologically with layoff-proportional process noise
 #' (`P_t = min(30, P_{t-1} + q_day * dt_days) + q_match`), so players returning
 #' from layoffs or breaking out adapt rapidly while established veterans remain
-#' stable. Verified strictly OOS (`08f_backtest_kalman_ratings.R`, `n = 1,263`
-#' Betfair Closing markets): 50/50 hybrid with 2-horizon 3DA beats Betfair
-#' Closing outright (`0.6049` vs `0.6068`, `-0.0019` LL).
+#' stable. Fair apples-to-apples benchmark (`08f_backtest_kalman_ratings.R`,
+#' `n = 1,263` Betfair Closing markets, both arms `as_of_date = d - 1`):
+#' 50/50 hybrid with 2-horizon 3DA shows a directional, non-significant lift
+#' over fresh v6 (`0.60450` vs `0.60560`, `dLL = -0.00110`, 95% bootstrap CI
+#' `[-0.00353, +0.00129]`, `p = 0.4005`; vs Betfair Close `0.60683`,
+#' `dLL = -0.00233`, 95% CI `[-0.00981, +0.00468]`).
 #'
 #' @param matches Tibble with `match_date`, `p1_key`, `p2_key`, `p1_avg`,
 #'   `p2_avg`, `p1_score`, `p2_score`.

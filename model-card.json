@@ -1,14 +1,17 @@
 {
   "verse": "darts",
   "domain": "Darts",
-  "champion_version": "Model v6 (Opp-Adj 3DA + PCG Ridge BT + Finishing CVA + Live Momentum + Format DP)",
+  "champion_version": "Model v6 (Opp-Adj 3DA + PCG Ridge BT + Finishing CVA + Format DP; strict walk-forward refit)",
   "market_free": true,
-  "primary_metric": "Betfair Closing 2024-26 LL 0.606 (vs BF 0.607, -0.0003); WC BO7-13 LL 0.528 (vs BF 0.538, -0.010)",
-  "market_benchmark": "Betfair Exchange Pre-Off Closing (n=1,263; WC n=67)",
-  "last_validated_date": "2026-12-04",
-  "frozen_holdout": null,
+  "primary_metric": "Strict walk-forward 2024-26 MATCH_ODDS LL 0.6088 vs Betfair Close 0.6068 (n=1,263, dLL=+0.0020, 95% CI [-0.0060, +0.0096]; Cap<=$8 Flat ROI +3.4%, 95% CI [-7.3%, +13.7%], 650 bets); vs Betfair Open 0.6098 vs 0.6092 (n=1,252, dLL=+0.0006, 95% CI [-0.0069, +0.0084]); WC Sets LL 0.5981 vs 0.6074 (n=205, dLL=-0.0093, 95% CI [-0.0428, +0.0184]); WC FT4+ LL 0.5370 vs 0.5383 (n=67, dLL=-0.0013, 95% CI [-0.0458, +0.0355])",
+  "market_benchmark": "Betfair Exchange Pre-Off Closing (n=1,263; WC Sets n=205; WC FT4+ n=67) and Opening (n=1,252); per-match predictions saved in data-raw/output/strict_wf_match_preds.parquet",
+  "last_validated_date": "2026-12-10",
+  "frozen_holdout": "2027 PDC season (post-2026-12-10)",
   "experiment_log": "docs/research-experiments-log.md",
   "known_weaknesses": [
-    "European Tour Sunday Finals (+0.0171, n=163; needs Fri/Sat DartConnect scrape)"
+    "European Tour Sunday Finals (n=163, strict WF dLL=+0.0156, 95% CI [+0.0023, +0.0294]; needs Fri/Sat DartConnect scrape wired into live momentum)",
+    "2025-26 pooled strict WF trails Betfair Close slightly (n=994, dLL=+0.0043, 95% CI [-0.0043, +0.0123]; 2025 dLL=+0.0032 n=620, 2026 dLL=+0.0061 n=374; parity within noise, not proven edge)",
+    "MOST_180S props ROI (+6.4% uncapped, n=595 bets / 763 markets) is unproven (95% CI [-11.7%, +26.5%], Cap<=$8 ROI -0.7% on 489 bets, 3-way LL 0.955 vs Betfair 0.935)",
+    "Online Adaptive Kalman 50/50 blend vs fresh day-before v6 is directional only (n=1,263, dLL=-0.00110, 95% CI [-0.00353, +0.00129], p=0.40)"
   ]
 }
