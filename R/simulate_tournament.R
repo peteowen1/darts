@@ -378,6 +378,7 @@ wc_pairwise_matrix <- function(draw_or_players,
                                model = fit_leg_model(),
                                max_players = 32L) {
   if (!("stage_delta" %in% names(ratings))) ratings$stage_delta <- 0
+  if (!("stage_split_eb" %in% names(ratings))) ratings$stage_split_eb <- 0
   if (!("bt_theta" %in% names(ratings))) ratings$bt_theta <- (ratings$itg_rating - 88) * 0.10
   if (!("major_exp" %in% names(ratings))) {
     ratings$major_exp <- if ("n_major_matches" %in% names(ratings)) log1p(dplyr::coalesce(ratings$n_major_matches, 0)) else 0
@@ -387,7 +388,7 @@ wc_pairwise_matrix <- function(draw_or_players,
     dplyr::select(player_key, player_name) |>
     dplyr::distinct(player_key, .keep_all = TRUE) |>
     dplyr::left_join(
-      ratings |> dplyr::select(player_key, itg_rating, avg_skill, bt_theta, finishing_cva, stage_delta, major_exp, rating_sd),
+      ratings |> dplyr::select(player_key, itg_rating, avg_skill, bt_theta, finishing_cva, stage_delta, stage_split_eb, major_exp, rating_sd),
       by = "player_key"
     ) |>
     dplyr::mutate(
@@ -396,6 +397,7 @@ wc_pairwise_matrix <- function(draw_or_players,
       bt_theta = dplyr::coalesce(bt_theta, -0.35),
       finishing_cva = dplyr::coalesce(finishing_cva, 0),
       stage_delta = dplyr::coalesce(stage_delta, 0),
+      stage_split_eb = dplyr::coalesce(stage_split_eb, 0),
       major_exp = dplyr::coalesce(major_exp, 0),
       rating_sd = dplyr::coalesce(rating_sd, 4.5)
     ) |>
@@ -432,6 +434,16 @@ wc_pairwise_matrix <- function(draw_or_players,
   p9  <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(5L), "sets", 5L, 3L, lp$p_bull_1, TRUE)
   p11 <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(6L), "sets", 6L, 3L, lp$p_bull_1, TRUE)
   p13 <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(7L), "sets", 7L, 3L, lp$p_bull_1, TRUE)
+
+  ss_beta <- model$stage_split_beta %||% 0.0
+  if (is.finite(ss_beta) && ss_beta != 0.0) {
+    ss1 <- pl$stage_split_eb[ii]; ss2 <- pl$stage_split_eb[jj]
+    p5  <- adjust_darts_stage_split(p5,  ss1, ss2, stage_split_beta = ss_beta)
+    p7  <- adjust_darts_stage_split(p7,  ss1, ss2, stage_split_beta = ss_beta)
+    p9  <- adjust_darts_stage_split(p9,  ss1, ss2, stage_split_beta = ss_beta)
+    p11 <- adjust_darts_stage_split(p11, ss1, ss2, stage_split_beta = ss_beta)
+    p13 <- adjust_darts_stage_split(p13, ss1, ss2, stage_split_beta = ss_beta)
+  }
 
   tibble::tibble(
     p1_key = pl$player_key[ii], p1_name = pl$player_name[ii],
