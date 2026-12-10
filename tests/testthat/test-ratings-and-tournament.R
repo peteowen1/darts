@@ -174,3 +174,58 @@ test_that("simulate_wc_bracket flags backfilled n_matches == 0 qualifiers as is_
   expect_false(sim$summary$is_unseen[sim$summary$player_key == "player 001"])
   expect_true(sim$summary$is_unseen[sim$summary$player_key == "player 128"])
 })
+
+test_that("compute_stage_split_eb and adjust_darts_stage_split respect causality, DIDO, and symmetry", {
+  # Stage specialist rises +8 pts on major_tv vs players_championship; floor player drops -4 pts
+  m <- tibble::tibble(
+    match_id = sprintf("s%02d", 1:24),
+    match_date = c(as.Date("2025-05-01") + 0:21, as.Date("2026-01-10"), as.Date("2026-01-11")),
+    tournament = c(rep("uk-open", 10), rep("pc-1", 10), "world-grand-prix", "pc-2", "uk-open", "pc-3"),
+    tier = c(rep("major_tv", 10), rep("players_championship", 10), "major_tv", "players_championship", "major_tv", "players_championship"),
+    is_sets = rep(FALSE, 24),
+    p1_key = rep("stage star", 24), p1_name = rep("Stage Star", 24),
+    p2_key = rep("floor pro", 24),  p2_name = rep("Floor Pro", 24),
+    p1_score = rep(6L, 24), p2_score = rep(5L, 24),
+    # On DIDO world-grand-prix (row 21), raw 94.2 + 7.8 DIDO offset = 102.0 matching stage level
+    p1_avg = c(rep(102.0, 10), rep(94.0, 10), 94.2, 94.0, 60.0, 120.0),
+    p2_avg = c(rep(92.0, 10),  rep(96.0, 10), 84.2, 96.0, 120.0, 60.0)
+  )
+
+  # Strict as_of_date = 2025-12-31 excludes 2026 future matches (rows 23-24)
+  ss <- compute_stage_split_eb(m, as_of_date = as.Date("2025-12-31"))
+  ss_star  <- ss$stage_split_eb[ss$player_key == "stage star"]
+  ss_floor <- ss$stage_split_eb[ss$player_key == "floor pro"]
+  expect_gt(ss_star, 1.0)
+  expect_lt(ss_floor, -0.5)
+  expect_lte(abs(ss_star), 4.0)
+
+  # Harmonic shrinkage zeroes out players with insufficient floor/stage legs
+  m_stage_only <- m[1:10, ]
+  ss_only <- compute_stage_split_eb(m_stage_only, as_of_date = as.Date("2025-12-31"))
+  expect_true(all(ss_only$stage_split_eb == 0.0))
+
+  # Orientation antisymmetry of adjust_darts_stage_split
+  p_ab <- adjust_darts_stage_split(0.55, stage_split_1 = ss_star, stage_split_2 = ss_floor)
+  p_ba <- adjust_darts_stage_split(0.45, stage_split_1 = ss_floor, stage_split_2 = ss_star)
+  expect_gt(p_ab, 0.55)
+  expect_equal(p_ab + p_ba, 1.0, tolerance = 1e-12)
+
+  # Integration into estimate_player_ratings + predict_match + wc_pairwise_matrix parity
+  rat <- estimate_player_ratings(m, as_of_date = as.Date("2025-12-31"), include_elo = FALSE)
+  expect_true("stage_split_eb" %in% names(rat))
+  expect_equal(rat$stage_split_eb[rat$player_key == "stage star"], ss_star, tolerance = 1e-12)
+
+  mod_base <- fit_leg_model(default_b_stage = 0.0, stage_split_beta = 0.0)
+  mod_ss   <- fit_leg_model(default_b_stage = 0.0, stage_split_beta = 0.0779)
+  pm_base <- predict_match("Stage Star", "Floor Pro", rat, format = "sets", first_to = 3L,
+                           tiebreak_deciding_set = FALSE, model = mod_base)
+  pm_ss   <- predict_match("Stage Star", "Floor Pro", rat, format = "sets", first_to = 3L,
+                           tiebreak_deciding_set = FALSE, model = mod_ss)
+  pm_opt  <- predict_match("Stage Star", "Floor Pro", rat, format = "sets", first_to = 3L,
+                           tiebreak_deciding_set = FALSE, model = mod_base, stage_split_beta = 0.0779)
+  expect_gt(pm_ss$p_win_1, pm_base$p_win_1)
+  expect_equal(pm_ss$p_win_1, pm_opt$p_win_1, tolerance = 1e-12)
+
+  pw_ss <- wc_pairwise_matrix(rat, rat, model = mod_ss, max_players = 2L)
+  expect_equal(round(pm_ss$p_win_1, 4), pw_ss$p_bo5)
+})

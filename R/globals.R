@@ -60,5 +60,5 @@ utils::globalVariables(c(
   "bed_color", "contrib", "d10_sh", "d16_sh", "d20_sh", "d8_sh", "double_style",
   "hit_share", "hs", "p_red", "p_win_double_red", "p1_share", "p2_share",
   "tot_hits", "tour_hit_share", "tour_hs",
-  "N", "avg_skill_2h", "kalman_3da", "live_avg_new", "live_n_new", "pre_avg_skill"
+  "N", "avg_adj", "avg_clean", "avg_skill_2h", "ew", "kalman_3da", "live_avg_new", "live_n_new", "opp_avg_adj", "pre_avg_skill", "stage_split_eb"
 ))

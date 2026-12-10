@@ -387,6 +387,143 @@ compute_kalman_3da <- function(matches,
   )
 }
 
+#' Compute strictly-causal Opp+DIDO-adjusted Harmonic-EB TV/Euro Stage vs Floor 3DA split
+#'
+#' Separates each player's opponent- and DIDO-adjusted 3-dart average on TV/Euro
+#' stage events (`major_tv`, `euro_tour`) from their floor performance using a
+#' two-horizon slow decay (60d / 300d) and harmonic-mean Empirical Bayes
+#' shrinkage `w_harm / (w_harm + prior_legs)` so sparse stage or floor samples
+#' shrink cleanly to zero.
+#'
+#' Validated in `data-raw/08i_expA_match_odds_physics.R` across 12-fold strict
+#' expanding walk-forward (`n = 1,263` Betfair Closing markets, 2024-2026):
+#' improved both Tune (`< 2025-07-01`, `n = 545`, `dLL = -0.00468`, `p = 0.047`)
+#' and Untouched Holdout (`>= 2025-07-01`, `n = 718`, `dLL = -0.00207`), flipping
+#' full 12-fold WF vs Betfair Close from `+0.00201` to `-0.00028` LL.
+#'
+#' @param matches Tibble with `match_date`, `tier`, `p1_key`, `p2_key`,
+#'   `p1_score`, `p2_score`, `p1_avg`, `p2_avg`, and optional `tournament`,
+#'   `is_sets`.
+#' @param as_of_date Optional cutoff date (inclusive). Defaults to max `match_date`.
+#' @param half_life_fast Fast decay half-life in days (default `60`).
+#' @param half_life_slow Slow decay half-life in days (default `300`).
+#' @param prior_legs Harmonic-EB prior effective legs (default `120`).
+#' @param min_legs Minimum effective legs required on both stage and floor sides
+#'   before emitting a non-zero split (default `15`).
+#' @param cap Symmetric cap in 3DA points on `stage_split_eb` (default `4.0`).
+#' @return A tibble with `player_key`, `stage_split_eb`, `eff_legs_stage_eb`,
+#'   and `eff_legs_floor_eb`.
+#' @export
+compute_stage_split_eb <- function(matches,
+                                   as_of_date = NULL,
+                                   half_life_fast = 60,
+                                   half_life_slow = 300,
+                                   prior_legs = 120,
+                                   min_legs = 15,
+                                   cap = 4.0) {
+  if (is.null(matches) || nrow(matches) == 0L) {
+    return(tibble::tibble(
+      player_key = character(),
+      stage_split_eb = numeric(),
+      eff_legs_stage_eb = numeric(),
+      eff_legs_floor_eb = numeric()
+    ))
+  }
+  if (is.null(as_of_date)) {
+    as_of_date <- max(matches$match_date, na.rm = TRUE)
+  }
+  as_of_date <- as.Date(as_of_date)
+
+  dt <- data.table::as.data.table(matches)[
+    !is.na(match_date) & as.Date(match_date) <= as_of_date
+  ]
+  if (nrow(dt) == 0L) {
+    return(tibble::tibble(
+      player_key = character(),
+      stage_split_eb = numeric(),
+      eff_legs_stage_eb = numeric(),
+      eff_legs_floor_eb = numeric()
+    ))
+  }
+
+  dt[, match_date := as.Date(match_date)]
+  dido_slugs <- DARTS_DEFAULTS$dido_tournaments
+  dido_off   <- DARTS_DEFAULTS$dido_avg_offset
+  tourn_col  <- if ("tournament" %in% names(dt)) as.character(dt$tournament) else rep("", nrow(dt))
+  is_dido_v  <- tourn_col %in% dido_slugs
+  is_sets_v  <- if ("is_sets" %in% names(dt)) as.logical(dt$is_sets) else rep(FALSE, nrow(dt))
+  is_sets_v[is.na(is_sets_v)] <- FALSE
+
+  a1_raw <- if ("p1_avg" %in% names(dt)) suppressWarnings(as.numeric(dt$p1_avg)) else rep(NA_real_, nrow(dt))
+  a2_raw <- if ("p2_avg" %in% names(dt)) suppressWarnings(as.numeric(dt$p2_avg)) else rep(NA_real_, nrow(dt))
+  a1_adj <- ifelse(is.finite(a1_raw) & a1_raw >= 45 & a1_raw <= 135, a1_raw + ifelse(is_dido_v, dido_off, 0.0), NA_real_)
+  a2_adj <- ifelse(is.finite(a2_raw) & a2_raw >= 45 & a2_raw <= 135, a2_raw + ifelse(is_dido_v, dido_off, 0.0), NA_real_)
+
+  s1 <- if ("p1_score" %in% names(dt)) suppressWarnings(as.numeric(dt$p1_score)) else rep(5.0, nrow(dt))
+  s2 <- if ("p2_score" %in% names(dt)) suppressWarnings(as.numeric(dt$p2_score)) else rep(5.0, nrow(dt))
+  tot_u <- s1 + s2
+  approx_legs_v <- pmax(1.0, ifelse(is.finite(tot_u), ifelse(is_sets_v, tot_u * 4.0, tot_u), 6.0))
+  tier_v <- if ("tier" %in% names(dt)) as.character(dt$tier) else rep("other", nrow(dt))
+
+  long_s <- data.table::rbindlist(list(
+    data.table::data.table(
+      player_key = as.character(dt$p1_key),
+      match_date = dt$match_date,
+      tier = tier_v,
+      avg_adj = a1_adj,
+      opp_avg_adj = a2_adj,
+      approx_legs = approx_legs_v
+    ),
+    data.table::data.table(
+      player_key = as.character(dt$p2_key),
+      match_date = dt$match_date,
+      tier = tier_v,
+      avg_adj = a2_adj,
+      opp_avg_adj = a1_adj,
+      approx_legs = approx_legs_v
+    )
+  ))
+  long_s <- long_s[!is.na(player_key) & nzchar(player_key)]
+  if (nrow(long_s) == 0L) {
+    return(tibble::tibble(
+      player_key = character(),
+      stage_split_eb = numeric(),
+      eff_legs_stage_eb = numeric(),
+      eff_legs_floor_eb = numeric()
+    ))
+  }
+
+  long_s[, `:=`(
+    days_ago = pmax(0.0, as.numeric(as_of_date - match_date)),
+    is_stage = tier %in% c("major_tv", "euro_tour"),
+    avg_clean = avg_adj - 0.155 * (data.table::fcoalesce(opp_avg_adj, 88.0) - 90.0) -
+      data.table::fifelse(tier == "players_championship", 0.50, 0.0)
+  )]
+  long_s[, ew := (0.50 * 0.5^(days_ago / half_life_fast) + 0.50 * 0.5^(days_ago / half_life_slow)) * approx_legs]
+
+  res <- long_s[, {
+    ok_a <- is.finite(avg_clean)
+    ok_s <- ok_a & is_stage
+    ok_f <- ok_a & !is_stage
+    ws <- sum(ew[ok_s])
+    wf <- sum(ew[ok_f])
+    sp <- 0.0
+    if (ws >= min_legs && wf >= min_legs) {
+      mu_s <- sum(ew[ok_s] * avg_clean[ok_s]) / ws
+      mu_f <- sum(ew[ok_f] * avg_clean[ok_f]) / wf
+      w_harm <- (ws * wf) / (ws + wf)
+      sp <- max(-abs(cap), min(abs(cap), (w_harm / (w_harm + prior_legs)) * (mu_s - mu_f)))
+    }
+    list(
+      stage_split_eb = sp,
+      eff_legs_stage_eb = ws,
+      eff_legs_floor_eb = wf
+    )
+  }, by = player_key]
+
+  tibble::as_tibble(res)
+}
+
 #' Estimate time-decayed multi-dimensional player skills & composite ITG ratings
 #'
 #' Combines DIDO-adjusted Empirical Bayes 3DA (`avg_skill`), time-decayed
@@ -586,8 +723,12 @@ estimate_player_ratings <- function(matches,
     }
   }
 
+  stage_split_tbl <- compute_stage_split_eb(df, as_of_date = as_of_date)
+
   ratings <- tibble::as_tibble(avg_summary) |>
-    dplyr::left_join(bt_tbl |> dplyr::select(player_key, bt_theta), by = "player_key")
+    dplyr::left_join(bt_tbl |> dplyr::select(player_key, bt_theta), by = "player_key") |>
+    dplyr::left_join(stage_split_tbl |> dplyr::select(player_key, stage_split_eb), by = "player_key") |>
+    dplyr::mutate(stage_split_eb = dplyr::coalesce(stage_split_eb, 0.0))
   if (!is.null(elo_tbl)) {
     ratings <- ratings |>
       dplyr::left_join(elo_tbl |> dplyr::select(player_key, elo, elo_matches, last_match_date), by = "player_key")
@@ -799,6 +940,10 @@ estimate_player_ratings <- function(matches,
 #' @param match_form_sd_sets Match-day random form SD on leg-logit scale (WC sets).
 #' @param epistemic_scale Multiplier converting player `rating_sd` (in 3DA pts)
 #'   into match-level epistemic logit SD (default `0.85`).
+#' @param stage_split_beta Optional match-logit offset slope on `stage_split_eb`
+#'   differential (default `0.0` to preserve existing `b_stage` artifacts; set
+#'   to `0.0779` with `default_b_stage = 0.0` for calibrated A1b match-odds
+#'   stage-split adjustment).
 #' @return A list of class `"darts_leg_model"`.
 #' @export
 fit_leg_model <- function(leg_data = NULL,
@@ -810,7 +955,8 @@ fit_leg_model <- function(leg_data = NULL,
                           base_hold_logit = DARTS_DEFAULTS$base_hold_logit,
                           match_form_sd = 0.35,
                           match_form_sd_sets = 0.35,
-                          epistemic_scale = 0.85) {
+                          epistemic_scale = 0.85,
+                          stage_split_beta = 0.0) {
   if (!is.null(leg_data) && nrow(leg_data) >= 500L) {
     fit <- stats::glm(
       starter_won ~ d_avg + d_bt + d_cva + d_stage,
@@ -830,6 +976,7 @@ fit_leg_model <- function(leg_data = NULL,
         match_form_sd = match_form_sd,
         match_form_sd_sets = match_form_sd_sets,
         epistemic_scale = epistemic_scale,
+        stage_split_beta = as.numeric(stage_split_beta),
         n_obs = nrow(leg_data),
         fitted = TRUE,
         glm = fit
@@ -849,6 +996,7 @@ fit_leg_model <- function(leg_data = NULL,
       match_form_sd = match_form_sd,
       match_form_sd_sets = match_form_sd_sets,
       epistemic_scale = epistemic_scale,
+      stage_split_beta = as.numeric(stage_split_beta),
       n_obs = 0L,
       fitted = FALSE,
       glm = NULL
@@ -996,6 +1144,10 @@ apply_live_tournament_momentum <- function(ratings,
 #' @param completed_results Optional data frame of earlier completed matches from
 #'   the same tournament (e.g. Friday/Saturday European Tour matches) passed to
 #'   [apply_live_tournament_momentum()] before pricing.
+#' @param stage_split_beta Optional match-logit offset slope applied to
+#'   `stage_split_eb` differential via [adjust_darts_stage_split()]. Defaults to
+#'   `NULL` (uses `model$stage_split_beta %||% 0.0` so existing `b_stage > 0`
+#'   artifacts are not double-counted).
 #' @return A 1-row tibble with ratings, hold probabilities, `p_win_1`, `p_win_2`,
 #'   `fair_odds_1`, `fair_odds_2`.
 #' @export
@@ -1010,7 +1162,8 @@ predict_match <- function(player1,
                           default_avg = 83.0,
                           default_bt = -0.35,
                           default_sd = 4.5,
-                          completed_results = NULL) {
+                          completed_results = NULL,
+                          stage_split_beta = NULL) {
   format <- match.arg(format)
   if (!is.null(completed_results) && nrow(completed_results) > 0L) {
     ratings <- apply_live_tournament_momentum(ratings, completed_results)
@@ -1029,6 +1182,8 @@ predict_match <- function(player1,
   cva2 <- if (nrow(r2) > 0L && !is.na(r2$finishing_cva[1])) r2$finishing_cva[1] else 0
   stg1 <- if (nrow(r1) > 0L && "stage_delta" %in% names(r1) && !is.na(r1$stage_delta[1])) r1$stage_delta[1] else 0
   stg2 <- if (nrow(r2) > 0L && "stage_delta" %in% names(r2) && !is.na(r2$stage_delta[1])) r2$stage_delta[1] else 0
+  ss1  <- if (nrow(r1) > 0L && "stage_split_eb" %in% names(r1) && is.finite(r1$stage_split_eb[1])) r1$stage_split_eb[1] else 0
+  ss2  <- if (nrow(r2) > 0L && "stage_split_eb" %in% names(r2) && is.finite(r2$stage_split_eb[1])) r2$stage_split_eb[1] else 0
   maj1 <- if (nrow(r1) > 0L && "major_exp" %in% names(r1) && !is.na(r1$major_exp[1])) r1$major_exp[1] else 0
   maj2 <- if (nrow(r2) > 0L && "major_exp" %in% names(r2) && !is.na(r2$major_exp[1])) r2$major_exp[1] else 0
   sd1  <- if (nrow(r1) > 0L && "rating_sd" %in% names(r1) && !is.na(r1$rating_sd[1])) r1$rating_sd[1] else default_sd
@@ -1063,6 +1218,11 @@ predict_match <- function(player1,
     tiebreak_deciding_set = tiebreak_deciding_set
   )
 
+  ss_beta <- if (!is.null(stage_split_beta)) as.numeric(stage_split_beta) else (model$stage_split_beta %||% 0.0)
+  if (is.finite(ss_beta) && ss_beta != 0.0) {
+    p1 <- adjust_darts_stage_split(p1, stage_split_1 = ss1, stage_split_2 = ss2, stage_split_beta = ss_beta)
+  }
+
   tibble::tibble(
     player1 = normalize_player_name(player1),
     player2 = normalize_player_name(player2),
@@ -1076,6 +1236,37 @@ predict_match <- function(player1,
     fair_odds_1 = 1 / p1,
     fair_odds_2 = 1 / (1 - p1)
   )
+}
+
+#' Adjust Darts Match Win Probability for Harmonic-EB Stage vs Floor 3DA Split
+#'
+#' Applies the orientation-antisymmetric match-logit offset for `stage_split_eb`
+#' (`A1b: stage_split_eb` from `data-raw/08i_expA_match_odds_physics.R`).
+#' Calibrated strictly on pre-2025-07-01 TV/Euro/Set match outcomes (`n = 3,911`,
+#' zero Betfair odds): Ridge(25) `beta = 0.0779` (MLE `0.0803`, `z = +2.21`,
+#' `p = 0.027`). Across 12-fold strict expanding WF (`n = 1,263`), flips Match
+#' Odds vs Betfair Close from `+0.00201` to `-0.00028` LL (`+6.30%` Cap <= 8 ROI).
+#'
+#' Guaranteed orientation-antisymmetric (`P(A, B) + P(B, A) == 1.0`).
+#'
+#' @param p_win_1 Baseline pre-match win probability for Player 1 in `(0, 1)`.
+#' @param stage_split_1,stage_split_2 Numeric vectors of `stage_split_eb` from
+#'   [compute_stage_split_eb()] or [estimate_player_ratings()] (default `0.0`).
+#' @param stage_split_beta Match-logit slope on `(stage_split_1 - stage_split_2)`
+#'   (default `0.0779`, Tune `< 2025-07-01` Ridge(25) calibration).
+#' @param cap Symmetric log-odds shift cap (default `0.80`).
+#' @return Adjusted win probability for Player 1 in `(0, 1)`.
+#' @export
+adjust_darts_stage_split <- function(p_win_1,
+                                     stage_split_1 = 0.0,
+                                     stage_split_2 = 0.0,
+                                     stage_split_beta = 0.0779,
+                                     cap = 0.80) {
+  p0 <- pmin(1 - 1e-6, pmax(1e-6, as.numeric(p_win_1)))
+  s1 <- ifelse(is.finite(stage_split_1), as.numeric(stage_split_1), 0.0)
+  s2 <- ifelse(is.finite(stage_split_2), as.numeric(stage_split_2), 0.0)
+  shift <- pmax(-abs(cap), pmin(abs(cap), as.numeric(stage_split_beta) * (s1 - s2)))
+  stats::plogis(stats::qlogis(p0) + shift)
 }
 
 #' Adjust Darts Match Win Probability for Schedule Fatigue & On-Site Stage Acclimation

@@ -16,7 +16,8 @@ predict_match(
   default_avg = 83,
   default_bt = -0.35,
   default_sd = 4.5,
-  completed_results = NULL
+  completed_results = NULL,
+  stage_split_beta = NULL
 )
 }
 \arguments{
@@ -43,6 +44,11 @@ predict_match(
 \item{completed_results}{Optional data frame of earlier completed matches from
 the same tournament (e.g. Friday/Saturday European Tour matches) passed to
 \code{\link[=apply_live_tournament_momentum]{apply_live_tournament_momentum()}} before pricing.}
+
+\item{stage_split_beta}{Optional match-logit offset slope applied to
+\code{stage_split_eb} differential via \code{\link[=adjust_darts_stage_split]{adjust_darts_stage_split()}}. Defaults to
+\code{NULL} (uses \code{model$stage_split_beta \%||\% 0.0} so existing \code{b_stage > 0}
+artifacts are not double-counted).}
 }
 \value{
 A 1-row tibble with ratings, hold probabilities, \code{p_win_1}, \code{p_win_2},
