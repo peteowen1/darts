@@ -88,9 +88,9 @@ for (i in seq_along(eval_dates)) {
 
   m_slice <- all_matches |>
     filter(match_date >= d_cut, match_date < d_end, p1_score != p2_score) |>
-    left_join(rat_pre |> select(p1_key = player_key, avg1 = avg_skill, bt1 = bt_theta, cva1 = finishing_cva, stg1 = stage_delta, n1 = n_matches),
+    left_join(rat_pre |> select(p1_key = player_key, avg1 = avg_skill, bt1 = bt_theta, cva1 = finishing_cva, stg1 = stage_delta, ss1 = stage_split_eb, n1 = n_matches),
               by = "p1_key") |>
-    left_join(rat_pre |> select(p2_key = player_key, avg2 = avg_skill, bt2 = bt_theta, cva2 = finishing_cva, stg2 = stage_delta, n2 = n_matches),
+    left_join(rat_pre |> select(p2_key = player_key, avg2 = avg_skill, bt2 = bt_theta, cva2 = finishing_cva, stg2 = stage_delta, ss2 = stage_split_eb, n2 = n_matches),
               by = "p2_key") |>
     filter(!is.na(avg1), !is.na(avg2), n1 >= 5L, n2 >= 5L)
 
@@ -201,15 +201,17 @@ p_bal <- ifelse(flp, 1 - p_win_m, p_win_m)
 y_bal <- ifelse(flp, 1L - y_m, y_m)
 cli_alert_success("2026 Holdout ALL matches v4 (n={nrow(test_m)}, 50/50 balanced): Acc={round(100*mean((p_bal>=0.5)==(y_bal==1L)), 1)}% | LogLoss={round(-mean(y_bal*log(pmax(1e-6,p_bal))+(1-y_bal)*log(pmax(1e-6,1-p_bal))), 4)} | Brier={round(mean((y_bal-p_bal)^2), 4)}")
 
-# Refit final production v6 leg model on ALL 90k+ OOS legs + TV-stage calibration (ZERO Betfair peeking!)
+# Refit final production leg model on ALL 90k+ OOS legs + TV-stage calibration (ZERO Betfair peeking!)
+# Activate stage_split_eb (b_stage = 0.0, stage_split_beta = 0.0779) verified in darts#28 (no double-counting).
 leg_model_final <- fit_leg_model(
   oos_legs,
   match_form_sd = max(0.25, best_msd_legs),
   match_form_sd_sets = best_msd_sets,
-  epistemic_scale = 0.85
+  epistemic_scale = 0.85,
+  stage_split_beta = 0.0779
 )
 # Apply TV-stage calibrated non-floor signals & TV-stage temperature scaling calibrated purely on OOS TV/ET matches
-leg_model_final$b_stage     <- max(leg_model_final$b_stage, 0.015)
+leg_model_final$b_stage     <- 0.0
 leg_model_final$b_cva       <- max(leg_model_final$b_cva, 0.60)
 leg_model_final$b_major_exp <- 0.010
 
@@ -231,6 +233,10 @@ if (nrow(tv_cal_m) >= 200L) {
                             if (isTRUE(tv_cal_m$is_sets[i])) "sets" else "legs",
                             ft, 3L, lp_tv$p_bull_1[i], tiebreak_deciding_set = (ft >= 4L))
     }, numeric(1))
+    ss_b <- tmp_m$stage_split_beta %||% 0.0
+    if (is.finite(ss_b) && ss_b != 0.0) {
+      ph <- adjust_darts_stage_split(ph, tv_cal_m$ss1, tv_cal_m$ss2, stage_split_beta = ss_b)
+    }
     -mean(y_tv * log(pmax(1e-6, ph)) + (1 - y_tv) * log(pmax(1e-6, 1 - ph)))
   }, numeric(1))
   leg_model_final$eta_scale <- es_grid[which.min(ll_es)]
@@ -238,7 +244,7 @@ if (nrow(tv_cal_m) >= 200L) {
   leg_model_final$eta_scale <- 0.88
 }
 cli_alert_success(
-  "Final v6 leg model (n={nrow(oos_legs)} legs): b0={round(leg_model_final$b0, 3)} (hold={round(100*plogis(leg_model_final$b0),1)}%), b_avg={round(leg_model_final$b_avg, 4)}, b_bt={round(leg_model_final$b_bt, 4)}, eta_scale={leg_model_final$eta_scale}, b_stage={leg_model_final$b_stage}, b_cva={leg_model_final$b_cva}, b_maj={leg_model_final$b_major_exp}, leg_sd={leg_model_final$match_form_sd}, set_sd={leg_model_final$match_form_sd_sets}"
+  "Final production leg model (n={nrow(oos_legs)} legs): b0={round(leg_model_final$b0, 3)} (hold={round(100*plogis(leg_model_final$b0),1)}%), b_avg={round(leg_model_final$b_avg, 4)}, b_bt={round(leg_model_final$b_bt, 4)}, eta_scale={leg_model_final$eta_scale}, b_stage={leg_model_final$b_stage}, stage_split_beta={leg_model_final$stage_split_beta}, b_cva={leg_model_final$b_cva}, b_maj={leg_model_final$b_major_exp}, leg_sd={leg_model_final$match_form_sd}, set_sd={leg_model_final$match_form_sd_sets}"
 )
 saveRDS(leg_model_final, file.path(out_dir, "leg_model_final.rds"))
 
@@ -281,6 +287,7 @@ if (nrow(missing_wc) > 0L) {
     player_prior_3da = 83.0,
     avg_skill = 83.0,
     stage_delta = 0,
+    stage_split_eb = 0,
     bt_theta = -0.35,
     elo = 1320,
     elo_matches = 0L,
