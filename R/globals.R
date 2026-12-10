@@ -59,5 +59,6 @@ utils::globalVariables(c(
   "top_leave", "tot_att", "tour_hit_rate", "tour_share", "valid_leave",
   "bed_color", "contrib", "d10_sh", "d16_sh", "d20_sh", "d8_sh", "double_style",
   "hit_share", "hs", "p_red", "p_win_double_red", "p1_share", "p2_share",
-  "tot_hits", "tour_hit_share", "tour_hs"
+  "tot_hits", "tour_hit_share", "tour_hs",
+  "N", "avg_skill_2h", "kalman_3da", "live_avg_new", "live_n_new", "pre_avg_skill"
 ))

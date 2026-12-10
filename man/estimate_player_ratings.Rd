@@ -10,7 +10,9 @@ estimate_player_ratings(
   as_of_date = NULL,
   half_life_days = DARTS_DEFAULTS$half_life_days,
   leg_model = NULL,
-  include_elo = TRUE
+  include_elo = TRUE,
+  use_kalman = TRUE,
+  kalman_weight = 0.5
 )
 }
 \arguments{
@@ -27,6 +29,13 @@ estimate_player_ratings(
 \item{include_elo}{Logical; if \code{TRUE} (default), computes chronological dynamic
 Elo alongside Ridge Bradley-Terry. Set to \code{FALSE} inside expanding-window
 backtests for a ~5-10x speedup (Model v6 uses \code{bt_theta}, not \code{elo}).}
+
+\item{use_kalman}{Logical; if \code{TRUE} (default), blends \code{avg_skill} with the
+strictly-causal Online Adaptive Kalman 3DA estimate from
+\code{\link[=compute_kalman_3da]{compute_kalman_3da()}}. Set to \code{FALSE} for pure 2-horizon 30d/150d v6 ratings.}
+
+\item{kalman_weight}{Blend weight in \code{[0, 1]} applied to \code{kalman_3da} when
+\code{use_kalman = TRUE} (default \code{0.50}).}
 }
 \value{
 A tibble with one row per player.
