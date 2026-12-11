@@ -15,7 +15,7 @@ sim_match_visits(
   n_sims = 2000L,
   seed = 2027L,
   sigma_180 = 0.235,
-  tv_180_lift = 1.08,
+  tv_180_lift = 1,
   double_in = FALSE
 )
 }
@@ -39,8 +39,8 @@ sim_match_visits(
 \item{sigma_180}{Match-level log-rate SD for 180s overdispersion (default
 \code{0.235}, empirically estimated from 1M+ DartConnect visits).}
 
-\item{tv_180_lift}{TV-stage 180s rate multiplier relative to floor PBP
-baseline (default \code{1.08}).}
+\item{tv_180_lift}{TV-stage 180s rate multiplier relative to calibrated PBP
+baseline (default \code{1.00}, matching OOS Betfair set-play calibration).}
 
 \item{double_in}{Logical; if \code{TRUE}, simulates World Grand Prix Double-In
 Double-Out legs (default \code{FALSE}).}

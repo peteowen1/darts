@@ -1,7 +1,7 @@
 #' Export ITG / Cloudflare R2 Parquet Tables
 #'
 #' Writes clean, JS/hyparquet-safe parquet files (strict `int32` / `double` /
-#' `utf8` types — avoiding accidental `int64` BigInt issues in Observable JS).
+#' `utf8` types, avoiding accidental `int64` BigInt issues in Observable JS).
 #'
 #' @name export-itg
 NULL
@@ -37,7 +37,7 @@ sanitize_for_itg <- function(df) {
 #' - `wc2027_simulation.parquet`
 #' - `wc2027_matchups.parquet`
 #' - `wc2027_pairwise.parquet` (optional)
-#' - `wc2027_r1_props.parquet` (optional — visit-by-visit 180s, legs, ton+ CO, 9-darter)
+#' - `wc2027_r1_props.parquet` (optional: visit-by-visit props + DP NB-GH Total 180s)
 #' - `player_visit_profiles.parquet` (optional)
 #' - `checkout_curve.parquet` (optional)
 #' - `matches_recent.parquet` (optional)
@@ -47,12 +47,20 @@ sanitize_for_itg <- function(df) {
 #' @param out_dir Output directory (created if missing).
 #' @param matches Optional recent matches tibble.
 #' @param pairwise Optional pairwise head-to-head tibble from [wc_pairwise_matrix()].
-#' @param r1_props Optional visit-by-visit R1 match props tibble.
+#' @param r1_props Optional visit-by-visit R1 match props tibble. When `match_pbp`
+#'   is also supplied and `r1_props` has not already been enriched with
+#'   `total_180s_model_version == "dp_nb_gh_v29"`, [enrich_r1_props_total_180s()]
+#'   is applied automatically before exporting `wc2027_r1_props.parquet`.
 #' @param visit_profiles Optional player visit profiles tibble from [fit_visit_profiles()].
 #' @param checkout_curve Optional checkout curve tibble from [fit_checkout_curve()].
 #' @param player_doubles Optional per-double breakdown tibble from [compute_player_doubles()].
 #' @param player_checkouts Optional per-score checkout/setup tibble from [compute_player_checkouts()].
 #' @param wc_winning_double Optional tournament winning-double tibble from [predict_tournament_winning_double()].
+#' @param match_pbp Optional per-player-match PBP metrics tibble (with `match_date`,
+#'   `legs_played`, `n_180`) used to compute Exact DP NB-GH Total 180s props when
+#'   `r1_props` is provided.
+#' @param leg_model Optional `"darts_leg_model"` object passed to
+#'   [enrich_r1_props_total_180s()].
 #' @return Invisibly, character vector of written file paths.
 #' @export
 export_itg_parquets <- function(ratings,
@@ -65,9 +73,24 @@ export_itg_parquets <- function(ratings,
                                 checkout_curve = NULL,
                                 player_doubles = NULL,
                                 player_checkouts = NULL,
-                                wc_winning_double = NULL) {
+                                wc_winning_double = NULL,
+                                match_pbp = NULL,
+                                leg_model = NULL) {
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
   written <- character()
+
+  if (!is.null(r1_props) && nrow(r1_props) > 0L && !is.null(match_pbp) && nrow(match_pbp) > 0L) {
+    already_dp <- "total_180s_model_version" %in% names(r1_props) &&
+      all(r1_props$total_180s_model_version == "dp_nb_gh_v29", na.rm = TRUE)
+    if (!isTRUE(already_dp)) {
+      r1_props <- enrich_r1_props_total_180s(
+        r1_props = r1_props,
+        ratings = ratings,
+        match_pbp = match_pbp,
+        leg_model = leg_model
+      )
+    }
+  }
 
   write_one <- function(df, fname) {
     if (!is.null(df) && nrow(df) > 0L) {

@@ -15,6 +15,7 @@
 args <- commandArgs(trailingOnly = TRUE)
 rebuild_roi <- "--rebuild-roi" %in% args
 keep_tmp    <- "--keep-tmp" %in% args
+use_cache   <- "--use-cache" %in% args
 
 pkg_root <- if (file.exists("DESCRIPTION")) "." else "C:/dev/darts"
 devtools::load_all(pkg_root, quiet = TRUE)
@@ -55,6 +56,12 @@ match_df <- read_parquet(file.path(itg_dir, "wc2027_matchups.parquet")) |>
 props_df <- read_parquet(file.path(itg_dir, "wc2027_r1_props.parquet"))
 rat_df   <- read_parquet(file.path(itg_dir, "ratings.parquet"))
 leg_mod  <- readRDS(file.path(out_dir, "leg_model_final.rds"))
+pbp_m_fp <- file.path(out_dir, "match_pbp_metrics.parquet")
+pbp_180_lut <- if (file.exists(pbp_m_fp)) {
+  compute_pbp_180_rates_2h(read_parquet(pbp_m_fp), ratings = rat_df)
+} else {
+  NULL
+}
 
 wc_keys <- unique(sim_df$player_key)
 cli_alert_success("Loaded {nrow(sim_df)} WC players, {nrow(match_df)} R1 matches, {nrow(props_df)} R1 prop sheets")
@@ -224,27 +231,80 @@ fetch_bf_orderbook <- function(market_ids, chunk_size = 5L) {
   bind_rows(res)
 }
 
-all_bf_mkts <- discover_bf_wc_markets()
+hist_fp <- file.path(cache_dir, "wc2027_odds_history.parquet")
+bf_snap_fp <- file.path(sheet_dir, "wc2027_bf_snapshots.parquet")
+live_bf_ok <- FALSE
+bf_book <- NULL
 
-# Keep PDC World Championship competition (10474272) or any market whose event/competition matches PDC WC 2027
-wc_mkts <- all_bf_mkts |>
-  filter(
-    competition_id == "10474272" |
-      grepl("PDC World Championship", competition, ignore.case = TRUE) |
-      grepl("PDC World Championship", event, ignore.case = TRUE)
-  ) |>
-  distinct(market_id, .keep_all = TRUE)
+if (!use_cache) {
+  bf_try <- tryCatch({
+    all_bf_mkts <- discover_bf_wc_markets()
+    wc_mkts <- all_bf_mkts |>
+      filter(
+        competition_id == "10474272" |
+          grepl("PDC World Championship", competition, ignore.case = TRUE) |
+          grepl("PDC World Championship", event, ignore.case = TRUE)
+      ) |>
+      distinct(market_id, .keep_all = TRUE)
 
-cli_alert_success("Discovered {nrow(wc_mkts)} live Betfair Exchange PDC World Championship markets (excluded {nrow(all_bf_mkts) - nrow(wc_mkts)} non-PDC/WDF markets)")
-print(wc_mkts |> count(market_type, market, sort = TRUE))
+    cli_alert_success("Discovered {nrow(wc_mkts)} live Betfair Exchange PDC World Championship markets (excluded {nrow(all_bf_mkts) - nrow(wc_mkts)} non-PDC/WDF markets)")
+    print(wc_mkts |> count(market_type, market, sort = TRUE))
 
-bf_book <- fetch_bf_orderbook(wc_mkts$market_id, chunk_size = 5L) |>
-  left_join(wc_mkts |> select(market_id, competition, market_time), by = "market_id") |>
-  mutate(
-    start_iso = coalesce(market_time, start_utc),
-    start_posix = suppressWarnings(as.POSIXct(sub("\\.\\d+Z$", "Z", start_iso), format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")),
-    start_local = ifelse(!is.na(start_posix), format(start_posix, "%b %d %H:%M", tz = "Australia/Sydney"), "")
-  )
+    book <- fetch_bf_orderbook(wc_mkts$market_id, chunk_size = 5L) |>
+      left_join(wc_mkts |> select(market_id, competition, market_time), by = "market_id") |>
+      mutate(
+        start_iso = coalesce(market_time, start_utc),
+        start_posix = suppressWarnings(as.POSIXct(sub("\\.\\d+Z$", "Z", start_iso), format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")),
+        start_local = ifelse(!is.na(start_posix), format(start_posix, "%b %d %H:%M", tz = "Australia/Sydney"), "")
+      )
+    list(ok = TRUE, book = book)
+  }, error = function(e) {
+    cli_alert_warning("Live Betfair fetch unavailable ({conditionMessage(e)}); falling back to latest cached snapshot.")
+    list(ok = FALSE, book = NULL)
+  })
+  live_bf_ok <- isTRUE(bf_try$ok) && !is.null(bf_try$book) && nrow(bf_try$book) > 0L
+  if (live_bf_ok) bf_book <- bf_try$book
+}
+
+if (!live_bf_ok) {
+  if (!file.exists(hist_fp)) {
+    cli_abort("Cannot fall back to cached Betfair snapshot: missing {hist_fp}")
+  }
+  h_all <- tibble::as_tibble(read_parquet(hist_fp))
+  latest_ts <- max(h_all$snapshot_utc, na.rm = TRUE)
+  bf_book <- h_all |>
+    filter(snapshot_utc == latest_ts) |>
+    mutate(
+      competition = "PDC World Championship",
+      market_time = NA_character_,
+      start_utc = NA_character_,
+      start_iso = NA_character_,
+      start_posix = as.POSIXct(NA, tz = "UTC"),
+      start_local = "",
+      back_depth3 = back_size,
+      lay_depth3 = lay_size
+    )
+  # Restore market labels from previous priced snapshot if available
+  if (file.exists(bf_snap_fp)) {
+    s_prev <- tibble::as_tibble(read_parquet(bf_snap_fp)) |>
+      filter(snapshot_utc == max(snapshot_utc, na.rm = TRUE)) |>
+      distinct(market_id, market)
+    bf_book <- bf_book |> left_join(s_prev, by = "market_id")
+  }
+  if (!("market" %in% names(bf_book))) bf_book$market <- NA_character_
+  bf_book <- bf_book |>
+    mutate(market = coalesce(market, case_when(
+      market_type == "COMBINED_TOTAL" ~ "Total 180s",
+      market_type == "MOST_180S" ~ "Most 180s",
+      market_type == "MATCH_ODDS" ~ "Match Odds",
+      market_type == "HANDICAP" ~ "Set Handicap",
+      market_type == "CORRECT_SCORE" ~ "Correct Score",
+      market_type == "OUTRIGHT_WINNER" ~ "Winner",
+      market_type == "TO_REACH_FINAL" ~ "To Reach The Final",
+      TRUE ~ market_type
+    )))
+  cli_alert_info("Loaded cached Betfair snapshot ({latest_ts}): {nrow(bf_book)} runner lines across {length(unique(bf_book$market_id))} markets")
+}
 
 # Compute market-level clean fair implied probabilities & overround
 # Ignore dummy Exchange placeholder ticks (back <= 1.02 on unformed/wide/unmatched books, or lay >= 500 when back <= 20)
@@ -273,24 +333,25 @@ bf_book <- bf_book |>
   ungroup() |>
   select(-abs_hc, -mkt_sum_mid)
 
-cli_alert_success("Fetched {nrow(bf_book)} live Betfair runner lines across {length(unique(bf_book$market_id))} WC markets")
+cli_alert_success("Ready {nrow(bf_book)} Betfair runner lines across {length(unique(bf_book$market_id))} WC markets")
 
-# Append timestamped line-movement snapshot to local gitignored history (for CLV & steam tracking!)
-hist_fp <- file.path(cache_dir, "wc2027_odds_history.parquet")
-snap_now <- bf_book |>
-  transmute(
-    snapshot_utc = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
-    market_id, market_type, event, selection, handicap,
-    back_price, back_size, lay_price, lay_size, ltp, bf_fair_p, total_matched
-  )
-if (file.exists(hist_fp)) {
-  old_h <- tibble::as_tibble(read_parquet(hist_fp))
-  tmp_h <- paste0(hist_fp, ".tmp")
-  write_parquet(bind_rows(old_h, snap_now), tmp_h)
-  rm(old_h); gc()
-  file.rename(tmp_h, hist_fp)
-} else {
-  write_parquet(snap_now, hist_fp)
+# Append timestamped line-movement snapshot to local gitignored history (only on live fetch)
+if (live_bf_ok) {
+  snap_now <- bf_book |>
+    transmute(
+      snapshot_utc = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+      market_id, market_type, event, selection, handicap,
+      back_price, back_size, lay_price, lay_size, ltp, bf_fair_p, total_matched
+    )
+  if (file.exists(hist_fp)) {
+    old_h <- tibble::as_tibble(read_parquet(hist_fp))
+    tmp_h <- paste0(hist_fp, ".tmp")
+    write_parquet(bind_rows(old_h, snap_now), tmp_h)
+    rm(old_h); gc()
+    file.rename(tmp_h, hist_fp)
+  } else {
+    write_parquet(snap_now, hist_fp)
+  }
 }
 
 # ------------------------------------------------------------------------------
@@ -373,10 +434,75 @@ calc_pair_win_prob <- function(k1, k2, first_to_sets = 3L, match_date = NULL) {
   p_raw
 }
 
+# Helper: Memoized Exact DP Leg-Distribution NB-GH Total 180s Over probability for any pair/line
+t180_cache <- new.env(parent = emptyenv())
+calc_pair_total_180s_over <- function(k1, k2, line_val, first_to_sets = 3L, first_to_legs = 3L) {
+  ckey <- paste(min(k1, k2), max(k1, k2), first_to_sets, first_to_legs, sep = "|")
+  lkey <- sprintf("%.1f", as.numeric(line_val))
+  if (exists(ckey, envir = t180_cache, inherits = FALSE)) {
+    pv <- get(ckey, envir = t180_cache, inherits = FALSE)
+    if (lkey %in% names(pv)) return(unname(pv[lkey]))
+  }
+
+  r1 <- rat_df[rat_df$player_key == k1, , drop = FALSE]
+  r2 <- rat_df[rat_df$player_key == k2, , drop = FALSE]
+  avg1 <- if (nrow(r1) > 0L && is.finite(r1$avg_skill[1])) r1$avg_skill[1] else 83.0
+  avg2 <- if (nrow(r2) > 0L && is.finite(r2$avg_skill[1])) r2$avg_skill[1] else 83.0
+  bt1  <- if (nrow(r1) > 0L && is.finite(r1$bt_theta[1])) r1$bt_theta[1] else -0.35
+  bt2  <- if (nrow(r2) > 0L && is.finite(r2$bt_theta[1])) r2$bt_theta[1] else -0.35
+  stg1 <- if (nrow(r1) > 0L && is.finite(r1$stage_delta[1])) r1$stage_delta[1] else 0.0
+  stg2 <- if (nrow(r2) > 0L && is.finite(r2$stage_delta[1])) r2$stage_delta[1] else 0.0
+  cva1 <- if (nrow(r1) > 0L && is.finite(r1$finishing_cva[1])) r1$finishing_cva[1] else 0.0
+  cva2 <- if (nrow(r2) > 0L && is.finite(r2$finishing_cva[1])) r2$finishing_cva[1] else 0.0
+  maj1 <- if (nrow(r1) > 0L && is.finite(r1$major_exp[1])) r1$major_exp[1] else 0.0
+  maj2 <- if (nrow(r2) > 0L && is.finite(r2$major_exp[1])) r2$major_exp[1] else 0.0
+  vol1 <- if (nrow(r1) > 0L && "vol_sd_3da" %in% names(r1) && is.finite(r1$vol_sd_3da[1])) r1$vol_sd_3da[1] else 5.8
+  vol2 <- if (nrow(r2) > 0L && "vol_sd_3da" %in% names(r2) && is.finite(r2$vol_sd_3da[1])) r2$vol_sd_3da[1] else 5.8
+
+  lp <- predict_leg_probs(avg1, avg2, bt1, bt2, cva1, cva2, stg1, stg2, maj1, maj2, model = leg_mod)
+
+  get_r180_leg <- function(pk, avg_fallback) {
+    if (!is.null(pbp_180_lut)) {
+      h <- pbp_180_lut[pbp_180_lut$player_key == pk, , drop = FALSE]
+      if (nrow(h) >= 1L && is.finite(h$rate_180_per_leg[1])) return(h$rate_180_per_leg[1])
+    }
+    pr_a <- if (!is.null(pbp_180_lut)) (attr(pbp_180_lut, "pr_a") %||% -7.97) else -7.97
+    pr_b <- if (!is.null(pbp_180_lut)) (attr(pbp_180_lut, "pr_b") %||% 0.071) else 0.071
+    pmin(0.60, pmax(0.03, exp(pr_a + pr_b * avg_fallback)))
+  }
+
+  rate1 <- get_r180_leg(k1, avg1)
+  rate2 <- get_r180_leg(k2, avg2)
+  grid_lines <- sort(unique(c(seq(0.5, 24.5, by = 1.0), as.numeric(line_val))))
+  pred <- predict_total_180s_dp_nb_gh(
+    rate1_per_leg = rate1,
+    rate2_per_leg = rate2,
+    eta_skill = lp$eta_skill,
+    b0 = leg_mod$b0 %||% 0.51,
+    first_to = first_to_sets,
+    is_sets = TRUE,
+    first_to_legs = first_to_legs,
+    double_in = FALSE,
+    match_form_sd = leg_mod$match_form_sd_sets %||% 0.35,
+    vol_mult = sqrt(0.5 * (vol1^2 + vol2^2)) / 5.8,
+    lines = grid_lines
+  )
+  assign(ckey, pred$p_over, envir = t180_cache)
+  unname(pred$p_over[lkey])
+}
+
 # Build R1 lookup by player pair
 r1_pair_lut <- match_df |>
   mutate(k_lo = pmin(p1_key, p2_key), k_hi = pmax(p1_key, p2_key), pair_key = paste(k_lo, k_hi, sep = " || ")) |>
-  left_join(props_df |> select(r1_match, p_p1_minus_15_sets, p_p2_plus_15_sets, p_most_180_1, p_most_180_2, p_most_180_tie, p_over_35_sets, p_decider_set, p_170_checkout, p_nine_darter), by = "r1_match")
+  left_join(props_df |> select(
+    r1_match, p_p1_minus_15_sets, p_p2_plus_15_sets, p_most_180_1, p_most_180_2, p_most_180_tie,
+    p_over_35_sets, p_decider_set, p_170_checkout, p_nine_darter,
+    any_of(c(
+      "exp_180_total", "p1_180_rate_per_leg", "p2_180_rate_per_leg",
+      "p_tot_180_o35", "p_tot_180_o45", "p_tot_180_o55", "p_tot_180_o65",
+      "p_tot_180_o75", "p_tot_180_o85", "p_tot_180_o95", "p_tot_180_o105", "p_tot_180_o115"
+    ))
+  ), by = "r1_match")
 
 # Helper to parse event "A v B"
 parse_ev <- function(ev_str) {
@@ -609,6 +735,48 @@ for (i in seq_len(nrow(bf_book))) {
         if (nrow(h2) >= 1L) { opp_n_m <- h2$n_matches[1]; opp_unseen <- isTRUE(h2$is_unseen[1]) }
       }
     }
+
+  # --- CASE 7: TOTAL 180S OVER/UNDER (COMBINED_TOTAL, Exact DP NB-GH v29) ---
+  } else if ((mt == "COMBINED_TOTAL" || (grepl("^total 180", mn) && !grepl("^EVE_", mt))) &&
+             !grepl("player|first|set|leg|170|checkout|win match", mn)) {
+    category <- "Match Props"
+    ev_keys <- parse_ev(row$event)
+    is_over <- grepl("^over\\b", sel, ignore.case = TRUE)
+    is_under <- grepl("^under\\b", sel, ignore.case = TRUE)
+    line_val <- if (!is.na(row$handicap) && row$handicap > 0) {
+      as.numeric(row$handicap)
+    } else {
+      m_num <- regmatches(sel, regexpr("\\d+(?:\\.\\d+)?", sel, perl = TRUE))
+      if (length(m_num) == 1L && nzchar(m_num)) suppressWarnings(as.numeric(m_num)) else NA_real_
+    }
+    if (!anyNA(ev_keys) && is.finite(line_val) && (is_over || is_under)) {
+      pk <- paste(min(ev_keys), max(ev_keys), sep = " || ")
+      mhit <- r1_pair_lut[r1_pair_lut$pair_key == pk, , drop = FALSE]
+      col_key <- paste0("p_tot_180_o", gsub("\\.", "", sprintf("%.1f", line_val)))
+      p_over_val <- NA_real_
+      if (nrow(mhit) >= 1L) {
+        qtr <- mhit$quarter[1]
+        if (col_key %in% names(mhit) && is.finite(mhit[[col_key]][1])) {
+          p_over_val <- as.numeric(mhit[[col_key]][1])
+        } else {
+          p_over_val <- calc_pair_total_180s_over(ev_keys[1], ev_keys[2], line_val, first_to_sets = 3L)
+        }
+        extra_note <- "DP NB-GH v29"
+      } else {
+        p_over_val <- calc_pair_total_180s_over(ev_keys[1], ev_keys[2], line_val, first_to_sets = 4L)
+        extra_note <- "R2+ DP NB-GH v29"
+      }
+      if (is.finite(p_over_val)) {
+        mod_p <- if (is_over) p_over_val else (1.0 - p_over_val)
+      }
+      h1 <- sim_lut[sim_lut$player_key == ev_keys[1], , drop = FALSE]
+      h2 <- sim_lut[sim_lut$player_key == ev_keys[2], , drop = FALSE]
+      if (nrow(h1) >= 1L) {
+        if (!nzchar(qtr)) qtr <- h1$quarter[1]
+        n_m <- h1$n_matches[1]; unseen <- isTRUE(h1$is_unseen[1])
+      }
+      if (nrow(h2) >= 1L) { opp_n_m <- h2$n_matches[1]; opp_unseen <- isTRUE(h2$is_unseen[1]) }
+    }
   }
 
   # Compute default 2% commission Exchange Back & Lay metrics
@@ -703,7 +871,9 @@ for (i in seq_len(nrow(bf_book))) {
     market_type   = row$market_type,
     market_id     = row$market_id,
     event         = row$event,
-    selection     = if (!is.na(row$handicap) && row$handicap != 0) sprintf("%s (%+.1f)", sel, row$handicap) else sel,
+    selection     = if (!is.na(row$handicap) && row$handicap != 0) {
+      if (mt == "COMBINED_TOTAL" || grepl("^total 180", mn)) sprintf("%s %.1f", sel, row$handicap) else sprintf("%s (%+.1f)", sel, row$handicap)
+    } else sel,
     start_local   = as.character(row$start_local),
     quarter       = as.character(qtr),
     itg_rating    = round(itg_rat, 1),
@@ -747,28 +917,28 @@ live_board <- bind_rows(priced_rows) |>
 
 cli_alert_success("Priced {nrow(live_board)} live Betfair runners (in-draw): {sum(live_board$best_side == 'BACK')} BACK, {sum(live_board$best_side == 'LAY')} LAY, {sum(live_board$best_side == 'PASS')} PASS")
 
-# Append timestamped priced Betfair WC 2027 snapshot (Outrights + Quarters + Match Odds + Props)
-# to gitignored data-raw/output/betting_sheet/wc2027_bf_snapshots.parquet for forward OOS Closing Line grading
-bf_snap_fp <- file.path(sheet_dir, "wc2027_bf_snapshots.parquet")
-bf_snap_now <- live_board |>
-  transmute(
-    snapshot_utc = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
-    category, market, market_id, market_type, event, selection,
-    model_prob = round(model_prob, 5),
-    model_fair_odds = round(model_fair_odds, 3),
-    back_price, back_size, lay_price, lay_size, bf_fair_p = round(bf_fair_p, 5),
-    total_matched, best_side, edge_pp, ev_pct
-  )
-if (file.exists(bf_snap_fp)) {
-  old_s <- tibble::as_tibble(read_parquet(bf_snap_fp))
-  tmp_s <- paste0(bf_snap_fp, ".tmp")
-  write_parquet(bind_rows(old_s, bf_snap_now), tmp_s)
-  rm(old_s); gc()
-  file.rename(tmp_s, bf_snap_fp)
-} else {
-  write_parquet(bf_snap_now, bf_snap_fp)
+# Append timestamped priced Betfair WC 2027 snapshot (only on live fetch)
+if (live_bf_ok) {
+  bf_snap_now <- live_board |>
+    transmute(
+      snapshot_utc = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+      category, market, market_id, market_type, event, selection,
+      model_prob = round(model_prob, 5),
+      model_fair_odds = round(model_fair_odds, 3),
+      back_price, back_size, lay_price, lay_size, bf_fair_p = round(bf_fair_p, 5),
+      total_matched, best_side, edge_pp, ev_pct
+    )
+  if (file.exists(bf_snap_fp)) {
+    old_s <- tibble::as_tibble(read_parquet(bf_snap_fp))
+    tmp_s <- paste0(bf_snap_fp, ".tmp")
+    write_parquet(bind_rows(old_s, bf_snap_now), tmp_s)
+    rm(old_s); gc()
+    file.rename(tmp_s, bf_snap_fp)
+  } else {
+    write_parquet(bf_snap_now, bf_snap_fp)
+  }
+  cli_alert_success("Archived {nrow(bf_snap_now)} priced WC 2027 Betfair snapshots -> {bf_snap_fp}")
 }
-cli_alert_success("Archived {nrow(bf_snap_now)} priced WC 2027 Betfair snapshots -> {bf_snap_fp}")
 
 # ------------------------------------------------------------------------------
 # 5. Build Model v6 Fair Price Cards (R1 Props, Futures & Tournament Specials)
@@ -787,7 +957,8 @@ r1_card <- match_df |>
     p_p1_minus_15_sets, p_p2_plus_15_sets, p_over_35_sets, p_decider_set,
     exp_180_p1, exp_180_p2, exp_180_total,
     p_most_180_1, p_most_180_2, p_most_180_tie,
-    any_of(c("p_tot_180_o45", "p_tot_180_o55", "p_tot_180_o65", "p_hco_o1205")),
+    any_of(c("p_tot_180_o45", "p_tot_180_o55", "p_tot_180_o65",
+             "p_tot_180_o75", "p_tot_180_o85", "p_tot_180_o95", "p_hco_o1205")),
     p_170_checkout, p_nine_darter
   ), by = "r1_match") |>
   left_join(bf_mo_live |> select(p1_key = sel_key, P1_BF_Back = back_price, P1_BF_Lay = lay_price, Matched_AUD = total_matched, Start_Local = start_local), by = "p1_key") |>
@@ -800,6 +971,9 @@ r1_card <- match_df |>
     .o45 = if ("p_tot_180_o45" %in% names(props_df)) p_tot_180_o45 else NA_real_,
     .o55 = if ("p_tot_180_o55" %in% names(props_df)) p_tot_180_o55 else NA_real_,
     .o65 = if ("p_tot_180_o65" %in% names(props_df)) p_tot_180_o65 else NA_real_,
+    .o75 = if ("p_tot_180_o75" %in% names(props_df)) p_tot_180_o75 else NA_real_,
+    .o85 = if ("p_tot_180_o85" %in% names(props_df)) p_tot_180_o85 else NA_real_,
+    .o95 = if ("p_tot_180_o95" %in% names(props_df)) p_tot_180_o95 else NA_real_,
     .hco = if ("p_hco_o1205" %in% names(props_df)) p_hco_o1205 else NA_real_
   ) |>
   transmute(
@@ -827,6 +1001,9 @@ r1_card <- match_df |>
     Tot180_O45_Fair = if_else(!is.na(.o45), round(1 / pmax(1e-4, .o45), 2), NA_real_),
     Tot180_O55_Fair = if_else(!is.na(.o55), round(1 / pmax(1e-4, .o55), 2), NA_real_),
     Tot180_O65_Fair = if_else(!is.na(.o65), round(1 / pmax(1e-4, .o65), 2), NA_real_),
+    Tot180_O75_Fair = if_else(!is.na(.o75), round(1 / pmax(1e-4, .o75), 2), NA_real_),
+    Tot180_O85_Fair = if_else(!is.na(.o85), round(1 / pmax(1e-4, .o85), 2), NA_real_),
+    Tot180_O95_Fair = if_else(!is.na(.o95), round(1 / pmax(1e-4, .o95), 2), NA_real_),
     HCO_O1205_Fair  = if_else(!is.na(.hco), round(1 / pmax(1e-4, .hco), 2), NA_real_),
     Top_Score = sprintf("%s (%.0f%%)", top_scoreline, 100 * top_scoreline_prob),
     CO170_Fair = round(1 / pmax(1e-4, p_170_checkout), 1),
@@ -1403,7 +1580,7 @@ html_template <- '<!DOCTYPE html>
             <th>P1 Fair</th><th>P2 Fair</th><th>BF Back 1/2</th>
             <th>P1 -1.5</th><th>P2 +1.5</th><th>O 3.5 Sets</th><th>Decider</th>
             <th>Exp 180s</th><th>180s P1</th><th>180s P2</th><th>180s Tie</th>
-            <th>O4.5 180s</th><th>O5.5 180s</th><th>O6.5 180s</th><th>HCO O120.5</th>
+            <th>O4.5 180s</th><th>O5.5 180s</th><th>O6.5 180s</th><th>O7.5 180s</th><th>O8.5 180s</th><th>O9.5 180s</th><th>HCO O120.5</th>
             <th class="left">Top Score</th><th>170 CO</th><th>Title Lev</th>
           </tr>
         </thead>
@@ -1832,6 +2009,9 @@ function renderCards() {
     <td>${fmtNum(r.Tot180_O45_Fair,2)}</td>
     <td>${fmtNum(r.Tot180_O55_Fair,2)}</td>
     <td>${fmtNum(r.Tot180_O65_Fair,2)}</td>
+    <td>${fmtNum(r.Tot180_O75_Fair,2)}</td>
+    <td>${fmtNum(r.Tot180_O85_Fair,2)}</td>
+    <td>${fmtNum(r.Tot180_O95_Fair,2)}</td>
     <td>${fmtNum(r.HCO_O1205_Fair,2)}</td>
     <td class="left dim">${r.Top_Score}</td>
     <td>${fmtNum(r.CO170_Fair,1)}</td>

@@ -315,6 +315,7 @@ def build_workbook(out_dir):
         "P1_M15_Fair": "0.00", "P2_P15_Fair": "0.00", "Over35_Fair": "0.00", "Decider_Fair": "0.00",
         "Exp_180s": "0.00", "M180_P1_Fair": "0.00", "M180_P2_Fair": "0.00", "M180_Tie_Fair": "0.00",
         "Tot180_O45_Fair": "0.00", "Tot180_O55_Fair": "0.00", "Tot180_O65_Fair": "0.00",
+        "Tot180_O75_Fair": "0.00", "Tot180_O85_Fair": "0.00", "Tot180_O95_Fair": "0.00",
         "HCO_O1205_Fair": "0.00", "CO170_Fair": "0.0", "Title_Lev_pp": "0.00"
     }
     write_df_to_sheet(ws3, r1_df, start_row=3, num_formats=r1_fmts)
