@@ -423,24 +423,26 @@ if (length(missing_vk) > 0L) {
   vm$profiles <- bind_rows(vm$profiles, extra_vp)
 }
 
+pbp_rates_2h <- compute_pbp_180_rates_2h(match_pbp, ratings = ratings, as_of_date = as_of_now + 1L)
+
 r1_props <- bind_rows(lapply(seq_len(64L), function(m) {
   row <- wc_sim$r1_matchups[m, ]
   sv <- sim_match_visits(row$p1_name, row$p2_name, vm, first_to_sets = 3L, first_to_legs = 3L,
                          tiebreak_deciding_set = FALSE, n_sims = 1500L, seed = 2027L + m)
   top_sc <- sv$scorelines[1, ]
-  # v7.1 Coupled NB-GH Most-180s (exact DP legs + coupled match-day form shock!)
-  # Note: r1_l / r2_l already come from 501 set-play sim_match_visits() (mean 5.96 total 180s),
-  # NOT raw DartConnect floor rates, so pass wc_sets_mult = 1.0 (avoid double-discounting 0.72x;
-  # keeps R1 tie calibration at 0.1423 vs Sportsbet 0.1426 while keeping v7.1 k=30 & sd_sets_mult=0.60).
+  # v7.1 Coupled NB-GH Most-180s using 2-horizon (60d/240d) DartConnect PBP rates
+  # with OOS-calibrated set-play default wc_sets_mult = 0.72 (k=30, sd_sets_mult=0.60).
+  r1_2h <- pbp_rates_2h$rate_180_per_leg[pbp_rates_2h$player_key == row$p1_key][1]
+  r2_2h <- pbp_rates_2h$rate_180_per_leg[pbp_rates_2h$player_key == row$p2_key][1]
   el_v <- max(1.0, sv$summary$exp_legs[1])
-  r1_l <- max(0.02, sv$summary$exp_180_p1[1] / el_v)
-  r2_l <- max(0.02, sv$summary$exp_180_p2[1] / el_v)
+  r1_l <- if (is.finite(r1_2h)) max(0.02, r1_2h) else max(0.02, sv$summary$exp_180_p1[1] / el_v)
+  r2_l <- if (is.finite(r2_2h)) max(0.02, r2_2h) else max(0.02, sv$summary$exp_180_p2[1] / el_v)
   eta_m <- stats::qlogis(pmin(0.999, pmax(0.001, row$p1_win_exact))) * 0.25
   c180 <- predict_most_180s_coupled(
     rate1_per_leg = r1_l, rate2_per_leg = r2_l,
     eta_skill = eta_m, b0 = leg_model_final$b0,
     first_to = 3L, is_sets = TRUE, double_in = FALSE,
-    wc_sets_mult = 1.0,
+    wc_sets_mult = 0.72,
     match_form_sd = leg_model_final$match_form_sd_sets %||% 0.35
   )
   sv$summary |>
@@ -454,6 +456,18 @@ r1_props <- bind_rows(lapply(seq_len(64L), function(m) {
       .before = 1
     )
 }))
+
+# Enrich R1 props with OOS-calibrated Exact DP Leg-Distribution NB-GH Total 180s (dp_nb_gh_v29)
+r1_props <- enrich_r1_props_total_180s(
+  r1_props = r1_props,
+  ratings = ratings,
+  match_pbp = match_pbp,
+  leg_model = leg_model_final,
+  as_of_date = as_of_now + 1L,
+  first_to_sets = 3L,
+  first_to_legs = 3L,
+  double_in = FALSE
+)
 
 pairwise_64 <- wc_pairwise_matrix(draw, ratings, model = leg_model_final, max_players = 64L)
 cli_alert_success("Built Top-64 pairwise head-to-head matrix ({nrow(pairwise_64)} pairs across Bo5..Bo13).")
@@ -531,7 +545,9 @@ written_files <- export_itg_parquets(
   checkout_curve = co_curve,
   player_doubles = player_doubles_web,
   player_checkouts = player_checkouts_web,
-  wc_winning_double = wc_winning_double_web
+  wc_winning_double = wc_winning_double_web,
+  match_pbp = match_pbp,
+  leg_model = leg_model_final
 )
 
 # 10. Mandatory post-export binary audit (zero int64, zero Inf, zero NaN across every exported parquet!)

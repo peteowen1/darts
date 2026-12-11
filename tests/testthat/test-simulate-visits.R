@@ -34,14 +34,22 @@ test_that("fit_visit_profiles and sim_match_visits produce valid 501 match simul
   # Expanded Total 180s O/U, Player 180s O/U, and Highest Checkout O/U monotonicity
   s <- sim$summary
   expect_true(s$p_tot_180_o35 >= s$p_tot_180_o45 && s$p_tot_180_o45 >= s$p_tot_180_o55 &&
-                s$p_tot_180_o55 >= s$p_tot_180_o65 && s$p_tot_180_o65 >= s$p_tot_180_o75)
+                s$p_tot_180_o55 >= s$p_tot_180_o65 && s$p_tot_180_o65 >= s$p_tot_180_o75 &&
+                s$p_tot_180_o75 >= s$p_tot_180_o85 && s$p_tot_180_o85 >= s$p_tot_180_o95 &&
+                s$p_tot_180_o95 >= s$p_tot_180_o105 && s$p_tot_180_o105 >= s$p_tot_180_o115)
   expect_true(s$p_p1_180_o15 >= s$p_p1_180_o25 && s$p_p1_180_o25 >= s$p_p1_180_o35)
   expect_true(s$p_p2_180_o15 >= s$p_p2_180_o25 && s$p_p2_180_o25 >= s$p_p2_180_o35)
   expect_true(s$p_ton_plus_co >= s$p_hco_o1105 && s$p_hco_o1105 >= s$p_hco_o1205 &&
                 s$p_hco_o1205 >= s$p_hco_o1305 && s$p_hco_o1305 >= s$p_170_checkout)
   expect_equal(s$p_most_180_1 + s$p_most_180_2 + s$p_most_180_tie, 1.0, tolerance = 1e-9)
   expect_equal(length(sim$sims$p1_180s), 600L)
+  expect_equal(length(sim$sims$legs_tot), 600L)
   expect_equal(length(sim$sims$max_co), 600L)
+
+  # Overdispersed 180s preserve positive per-simulation match-length correlation & variance
+  tot_sim_180 <- sim$sims$p1_180s + sim$sims$p2_180s
+  expect_gt(stats::cor(tot_sim_180, sim$sims$legs_tot), 0.25)
+  expect_gt(stats::var(tot_sim_180), mean(tot_sim_180))
 })
 
 test_that("expected_match_legs_dp and predict_most_180s_coupled satisfy exact symmetry and WGP Double-In physics", {

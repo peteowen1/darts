@@ -60,5 +60,9 @@ utils::globalVariables(c(
   "bed_color", "contrib", "d10_sh", "d16_sh", "d20_sh", "d8_sh", "double_style",
   "hit_share", "hs", "p_red", "p_win_double_red", "p1_share", "p2_share",
   "tot_hits", "tour_hit_share", "tour_hs",
-  "N", "avg_adj", "avg_clean", "avg_skill_2h", "ew", "kalman_3da", "live_avg_new", "live_n_new", "opp_avg_adj", "pre_avg_skill", "stage_split_eb"
+  "N", "avg_adj", "avg_clean", "avg_for_prior", "avg_skill_2h", "base_3da",
+  "ew", "kalman_3da", "legs", "legs_played", "live_avg_new", "live_n_new",
+  "n180", "opp_avg_adj", "pbp_3da", "pbp_avg_w", "pbp_w180_f", "pbp_wl_f",
+  "pre_avg_skill", "prior_180_per_leg", "rate_180_per_leg", "scoring_offset",
+  "stage_split_eb", "wf"
 ))

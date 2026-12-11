@@ -110,7 +110,12 @@ fit_visit_profiles <- function(visits,
     dplyr::left_join(tibble::as_tibble(pl_counts), by = "player_key") |>
     dplyr::mutate(
       n_v = dplyr::coalesce(n_v, 0L),
-      target_scoring = dplyr::coalesce(itg_rating, avg_skill, 82.0) + 4.0
+      base_3da = dplyr::coalesce(itg_rating, avg_skill, 82.0),
+      # Empirically calibrated scoring-phase (>170) offset vs full-leg 3DA across DartConnect PBP:
+      # emp_sc_mean = -9.29 + 1.1845 * 3DA (+5.5 at 80, +7.3 at 90, +9.2 at 100).
+      # Avoids negative exponential tilting that previously dragged sim_3da down and cut b_180 by ~25%.
+      scoring_offset = pmax(4.5, pmin(11.0, -9.29 + 0.1845 * base_3da)),
+      target_scoring = base_3da + scoring_offset
     )
 
   # Compute Dirichlet-shrunk bin probability matrix for every player
@@ -119,7 +124,7 @@ fit_visit_profiles <- function(visits,
   colnames(p_mat) <- SCORE_BIN_LABELS
 
   # Pre-compute tilted prior lookup on 0.5-point scoring grid for instant speed
-  grid_vals <- seq(65, 120, by = 0.5)
+  grid_vals <- seq(65, 125, by = 0.5)
   grid_priors <- lapply(grid_vals, tilt_probs)
 
   cnt_mat <- as.matrix(base_r[, SCORE_BIN_LABELS])
@@ -413,8 +418,8 @@ sim_legs_visits <- function(p1_row,
 #' @param seed Random seed.
 #' @param sigma_180 Match-level log-rate SD for 180s overdispersion (default
 #'   `0.235`, empirically estimated from 1M+ DartConnect visits).
-#' @param tv_180_lift TV-stage 180s rate multiplier relative to floor PBP
-#'   baseline (default `1.08`).
+#' @param tv_180_lift TV-stage 180s rate multiplier relative to calibrated PBP
+#'   baseline (default `1.00`, matching OOS Betfair set-play calibration).
 #' @param double_in Logical; if `TRUE`, simulates World Grand Prix Double-In
 #'   Double-Out legs (default `FALSE`).
 #' @return A list with `summary` (1-row tibble of match metrics/props),
@@ -430,7 +435,7 @@ sim_match_visits <- function(player1,
                              n_sims = 2000L,
                              seed = 2027L,
                              sigma_180 = 0.235,
-                             tv_180_lift = 1.08,
+                             tv_180_lift = 1.00,
                              double_in = FALSE) {
   set.seed(seed)
   k1 <- make_player_key(normalize_player_name(player1))
@@ -529,14 +534,19 @@ sim_match_visits <- function(player1,
     ) |>
     dplyr::arrange(dplyr::desc(prob))
 
-  # v6 match-overdispersed 180s distribution (empirically measured sigma_180 = 0.235 + TV lift)
+  # Match-overdispersed 180s preserving exact per-simulation match-length correlation (legs_tot)
+  r1_sim_leg <- (sum(m180_1) / max(1, sum(legs_tot))) * tv_180_lift
+  r2_sim_leg <- (sum(m180_2) / max(1, sum(legs_tot))) * tv_180_lift
   mu1_180 <- mean(m180_1) * tv_180_lift
   mu2_180 <- mean(m180_2) * tv_180_lift
   if (sigma_180 > 0) {
     g1 <- exp(stats::rnorm(n_sims, -0.5 * sigma_180^2, sigma_180))
     g2 <- exp(stats::rnorm(n_sims, -0.5 * sigma_180^2, sigma_180))
-    c1_od <- stats::rpois(n_sims, pmax(0.01, mu1_180 * g1))
-    c2_od <- stats::rpois(n_sims, pmax(0.01, mu2_180 * g2))
+    c1_od <- stats::rpois(n_sims, pmax(0.01, legs_tot * r1_sim_leg * g1))
+    c2_od <- stats::rpois(n_sims, pmax(0.01, legs_tot * r2_sim_leg * g2))
+  } else if (abs(tv_180_lift - 1.0) > 1e-9) {
+    c1_od <- stats::rpois(n_sims, pmax(0.01, legs_tot * r1_sim_leg))
+    c2_od <- stats::rpois(n_sims, pmax(0.01, legs_tot * r2_sim_leg))
   } else {
     c1_od <- m180_1
     c2_od <- m180_2
@@ -567,11 +577,15 @@ sim_match_visits <- function(player1,
     p_most_180_1 = p_m180_1,
     p_most_180_2 = p_m180_2,
     p_most_180_tie = p_m180_tie,
-    p_tot_180_o35 = mean(tot_180_od >= 4L),
-    p_tot_180_o45 = mean(tot_180_od >= 5L),
-    p_tot_180_o55 = mean(tot_180_od >= 6L),
-    p_tot_180_o65 = mean(tot_180_od >= 7L),
-    p_tot_180_o75 = mean(tot_180_od >= 8L),
+    p_tot_180_o35  = mean(tot_180_od >= 4L),
+    p_tot_180_o45  = mean(tot_180_od >= 5L),
+    p_tot_180_o55  = mean(tot_180_od >= 6L),
+    p_tot_180_o65  = mean(tot_180_od >= 7L),
+    p_tot_180_o75  = mean(tot_180_od >= 8L),
+    p_tot_180_o85  = mean(tot_180_od >= 9L),
+    p_tot_180_o95  = mean(tot_180_od >= 10L),
+    p_tot_180_o105 = mean(tot_180_od >= 11L),
+    p_tot_180_o115 = mean(tot_180_od >= 12L),
     p_p1_180_o15  = mean(c1_od >= 2L),
     p_p1_180_o25  = mean(c1_od >= 3L),
     p_p1_180_o35  = mean(c1_od >= 4L),
@@ -592,7 +606,14 @@ sim_match_visits <- function(player1,
   list(
     summary = summary_row,
     scorelines = score_tbl,
-    sims = list(p1_180s = c1_od, p2_180s = c2_od, p1_180s_raw = m180_1, p2_180s_raw = m180_2, max_co = max_co)
+    sims = list(
+      p1_180s = c1_od,
+      p2_180s = c2_od,
+      p1_180s_raw = m180_1,
+      p2_180s_raw = m180_2,
+      legs_tot = legs_tot,
+      max_co = max_co
+    )
   )
 }
 

@@ -15,7 +15,9 @@ export_itg_parquets(
   checkout_curve = NULL,
   player_doubles = NULL,
   player_checkouts = NULL,
-  wc_winning_double = NULL
+  wc_winning_double = NULL,
+  match_pbp = NULL,
+  leg_model = NULL
 )
 }
 \arguments{
@@ -29,7 +31,10 @@ export_itg_parquets(
 
 \item{pairwise}{Optional pairwise head-to-head tibble from \code{\link[=wc_pairwise_matrix]{wc_pairwise_matrix()}}.}
 
-\item{r1_props}{Optional visit-by-visit R1 match props tibble.}
+\item{r1_props}{Optional visit-by-visit R1 match props tibble. When \code{match_pbp}
+is also supplied and \code{r1_props} has not already been enriched with
+\code{total_180s_model_version == "dp_nb_gh_v29"}, \code{\link[=enrich_r1_props_total_180s]{enrich_r1_props_total_180s()}}
+is applied automatically before exporting \code{wc2027_r1_props.parquet}.}
 
 \item{visit_profiles}{Optional player visit profiles tibble from \code{\link[=fit_visit_profiles]{fit_visit_profiles()}}.}
 
@@ -40,6 +45,13 @@ export_itg_parquets(
 \item{player_checkouts}{Optional per-score checkout/setup tibble from \code{\link[=compute_player_checkouts]{compute_player_checkouts()}}.}
 
 \item{wc_winning_double}{Optional tournament winning-double tibble from \code{\link[=predict_tournament_winning_double]{predict_tournament_winning_double()}}.}
+
+\item{match_pbp}{Optional per-player-match PBP metrics tibble (with \code{match_date},
+\code{legs_played}, \code{n_180}) used to compute Exact DP NB-GH Total 180s props when
+\code{r1_props} is provided.}
+
+\item{leg_model}{Optional \code{"darts_leg_model"} object passed to
+\code{\link[=enrich_r1_props_total_180s]{enrich_r1_props_total_180s()}}.}
 }
 \value{
 Invisibly, character vector of written file paths.
@@ -52,7 +64,7 @@ upload under \verb{darts/}:
 \item \code{wc2027_simulation.parquet}
 \item \code{wc2027_matchups.parquet}
 \item \code{wc2027_pairwise.parquet} (optional)
-\item \code{wc2027_r1_props.parquet} (optional — visit-by-visit 180s, legs, ton+ CO, 9-darter)
+\item \code{wc2027_r1_props.parquet} (optional: visit-by-visit props + DP NB-GH Total 180s)
 \item \code{player_visit_profiles.parquet} (optional)
 \item \code{checkout_curve.parquet} (optional)
 \item \code{matches_recent.parquet} (optional)
