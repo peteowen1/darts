@@ -490,7 +490,7 @@ for (i in seq_len(nrow(bf_book))) {
     }
 
   # --- CASE 4: MOST 180S (3-WAY, v7.1 Coupled NB-GH) ---
-  } else if (mt == "MOST_180S" || grepl("most 180", mn)) {
+  } else if ((mt == "MOST_180S" || grepl("^most 180", mn)) && !grepl("checkout|win match| and ", mn)) {
     category <- "Match Props"
     ev_keys <- parse_ev(row$event)
     if (!anyNA(ev_keys)) {
