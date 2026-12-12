@@ -74,6 +74,7 @@ export_itg_parquets <- function(ratings,
                                 player_doubles = NULL,
                                 player_checkouts = NULL,
                                 wc_winning_double = NULL,
+                                player_accuracy = NULL,
                                 match_pbp = NULL,
                                 leg_model = NULL) {
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
@@ -111,6 +112,7 @@ export_itg_parquets <- function(ratings,
   write_one(player_doubles, "player_doubles.parquet")
   write_one(player_checkouts, "player_checkouts.parquet")
   write_one(wc_winning_double, "wc2027_winning_double.parquet")
+  write_one(player_accuracy, "player_accuracy.parquet")
 
   cli::cli_alert_success("Exported {length(written)} ITG parquet file(s) to {.path {out_dir}}.")
   invisible(written)
