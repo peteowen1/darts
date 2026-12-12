@@ -16,6 +16,7 @@ export_itg_parquets(
   player_doubles = NULL,
   player_checkouts = NULL,
   wc_winning_double = NULL,
+  player_accuracy = NULL,
   match_pbp = NULL,
   leg_model = NULL
 )
@@ -52,6 +53,9 @@ is applied automatically before exporting \code{wc2027_r1_props.parquet}.}
 
 \item{leg_model}{Optional \code{"darts_leg_model"} object passed to
 \code{\link[=enrich_r1_props_total_180s]{enrich_r1_props_total_180s()}}.}
+
+\item{player_accuracy}{Optional player 2D board accuracy tibble from
+\code{\link[=fit_player_accuracy_table]{fit_player_accuracy_table()}}.}
 }
 \value{
 Invisibly, character vector of written file paths.
