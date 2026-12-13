@@ -12,7 +12,9 @@ estimate_player_ratings(
   leg_model = NULL,
   include_elo = TRUE,
   use_kalman = TRUE,
-  kalman_weight = 0.5
+  kalman_weight = 0.5,
+  inact_grace_days = 60,
+  inact_tau_days = 540
 )
 }
 \arguments{
@@ -36,6 +38,13 @@ strictly-causal Online Adaptive Kalman 3DA estimate from
 
 \item{kalman_weight}{Blend weight in \code{[0, 1]} applied to \code{kalman_3da} when
 \code{use_kalman = TRUE} (default \code{0.50}).}
+
+\item{inact_grace_days}{Active-play grace period in days before inactivity
+decay applies to Kalman 3DA, tier prior, BT prior, and Elo (default \code{60}).}
+
+\item{inact_tau_days}{Exponential inactivity decay time constant in days
+toward tour replacement level (\code{84.0} 3DA / \code{-0.50} BT / \code{1420} Elo) after
+\code{inact_grace_days} of inactivity (default \code{540}, ~1-year half-life).}
 }
 \value{
 A tibble with one row per player.

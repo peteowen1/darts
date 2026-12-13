@@ -24,13 +24,23 @@ NULL
 #' @param lambda L2 Ridge regularization strength toward tour-tier prior
 #'   (default `8.0`).
 #' @param max_iter Maximum IRLS Newton-Raphson iterations (default `6L`).
+#' @param grace_days Active-play grace period in days before inactivity decay
+#'   applies to `mu0` (default `60`).
+#' @param tau_days Exponential Ornstein-Uhlenbeck decay time constant in days
+#'   toward `replacement_bt` after `grace_days` of inactivity (default `540`,
+#'   ~1-year half-life). Set to `Inf` to disable inactivity decay.
+#' @param replacement_bt Tour replacement Bradley-Terry baseline for inactive
+#'   decay (default `-0.50`).
 #' @return A tibble with `player_key`, `bt_theta`, `bt_pro_matches`.
 #' @export
 compute_darts_bt <- function(matches,
                              as_of_date = NULL,
                              half_life_days = 160,
                              lambda = 8.0,
-                             max_iter = 6L) {
+                             max_iter = 6L,
+                             grace_days = 60,
+                             tau_days = 540,
+                             replacement_bt = -0.50) {
   if (is.null(as_of_date)) {
     as_of_date <- max(matches$match_date, na.rm = TRUE)
   }
@@ -77,7 +87,8 @@ compute_darts_bt <- function(matches,
   y_shr <- as.numeric(df$p1_score) / tot_u
   y <- 0.45 * y_win + 0.55 * y_shr
 
-  # Conservative player-level tour-tier prior mean mu0
+  # Conservative player-level tour-tier prior mean mu0 with inactivity decay
+  # toward replacement_bt so retired stars do not floor at peak tier prior forever
   is_pro <- df$tier %in% c("major_tv", "euro_tour", "players_championship")
   pro_cnt <- tabulate(c(i1[is_pro], i2[is_pro]), nbins = n_p)
   t_mu <- dplyr::coalesce(unname(tier_mu_lut[as.character(df$tier)]), -0.55)
@@ -86,10 +97,28 @@ compute_darts_bt <- function(matches,
   mu_all <- c(t_mu, t_mu)
   rs_num <- rowsum(tw_all * mu_all, idx_all, reorder = FALSE)
   rs_den <- rowsum(tw_all, idx_all, reorder = FALSE)
+  rs_pro <- rowsum(tw_all * as.numeric(c(is_pro, is_pro)), idx_all, reorder = FALSE)
+  min_dt <- data.table::data.table(idx = idx_all, d = c(days_ago, days_ago))[, .(min_d = min(d)), by = idx]
+
   mu_raw <- numeric(n_p)
   mu_raw[as.integer(rownames(rs_num))] <- as.numeric(rs_num) / pmax(1e-9, as.numeric(rs_den))
-  pro_trust <- pmin(1, pro_cnt / 12)
-  mu0 <- pro_trust * mu_raw + (1 - pro_trust) * pmin(mu_raw, -0.30)
+  eff_pro <- numeric(n_p)
+  eff_pro[as.integer(rownames(rs_pro))] <- as.numeric(rs_pro)
+  days_since <- rep(Inf, n_p)
+  days_since[min_dt$idx] <- min_dt$min_d
+
+  pro_trust <- pmin(1, pro_cnt / 12, eff_pro / 6)
+  mu0_active <- pro_trust * mu_raw + (1 - pro_trust) * pmin(mu_raw, -0.30)
+  inact_decay <- if (is.finite(tau_days) && tau_days > 0) {
+    exp(-pmax(0, days_since - grace_days) / tau_days)
+  } else {
+    rep(1.0, n_p)
+  }
+  mu0 <- ifelse(
+    mu0_active > replacement_bt,
+    replacement_bt + (mu0_active - replacement_bt) * inact_decay,
+    mu0_active
+  )
 
   X <- Matrix::sparseMatrix(
     i = c(seq_len(n_m), seq_len(n_m)),
@@ -154,12 +183,21 @@ compute_darts_bt <- function(matches,
 #' @param k_base Base Elo K-factor (default `24`).
 #' @param elo_scale Elo logistic scale (default `400`).
 #' @param as_of_date Optional cutoff date.
+#' @param elo_grace_days Active-play grace period in days before asymptotic Elo
+#'   inactivity decay begins (default `60`).
+#' @param elo_tau_days Exponential inactivity decay time constant in days toward
+#'   `elo_baseline` (default `540`). Set to `Inf` to disable inactivity decay.
+#' @param elo_baseline Replacement Elo floor toward which above-baseline
+#'   inactive players decay asymptotically (default `1420`).
 #' @return A list with `ratings` and `history`.
 #' @export
 compute_darts_elo <- function(matches,
                               k_base = DARTS_DEFAULTS$elo_k_base,
                               elo_scale = DARTS_DEFAULTS$elo_scale,
-                              as_of_date = NULL) {
+                              as_of_date = NULL,
+                              elo_grace_days = 60,
+                              elo_tau_days = 540,
+                              elo_baseline = 1420) {
   df <- matches |>
     dplyr::filter(!is.na(p1_key), !is.na(p2_key),
                   nzchar(p1_key), nzchar(p2_key), p1_key != p2_key,
@@ -229,9 +267,9 @@ compute_darts_elo <- function(matches,
       ld1 <- last_d[k1]
       if (!is.na(ld1)) {
         gap1 <- d_now - ld1
-        if (gap1 > 180) {
-          decay1 <- min(0.15, (gap1 - 180) / 3650)
-          e1 <- e1 * (1 - decay1) + 1420 * decay1
+        if (gap1 > elo_grace_days && e1 > elo_baseline && is.finite(elo_tau_days) && elo_tau_days > 0) {
+          phi1 <- exp(-(gap1 - elo_grace_days) / elo_tau_days)
+          e1 <- elo_baseline + (e1 - elo_baseline) * phi1
           elo_v[k1] <- e1
         }
       }
@@ -240,9 +278,9 @@ compute_darts_elo <- function(matches,
       ld2 <- last_d[k2]
       if (!is.na(ld2)) {
         gap2 <- d_now - ld2
-        if (gap2 > 180) {
-          decay2 <- min(0.15, (gap2 - 180) / 3650)
-          e2 <- e2 * (1 - decay2) + 1420 * decay2
+        if (gap2 > elo_grace_days && e2 > elo_baseline && is.finite(elo_tau_days) && elo_tau_days > 0) {
+          phi2 <- exp(-(gap2 - elo_grace_days) / elo_tau_days)
+          e2 <- elo_baseline + (e2 - elo_baseline) * phi2
           elo_v[k2] <- e2
         }
       }
@@ -272,6 +310,19 @@ compute_darts_elo <- function(matches,
     elo_v[k1] <- e1 + k1_eff * delta
     elo_v[k2] <- e2 - k2_eff * delta
     games_v[k1] <- g1 + 1L; games_v[k2] <- g2 + 1L
+  }
+
+  # Project asymptotic inactivity decay forward to as_of_date
+  as_of_eff <- if (!is.null(as_of_date)) as.Date(as_of_date) else max(dates, na.rm = TRUE)
+  as_of_num <- as.numeric(as_of_eff)
+  if (is.finite(as_of_num) && is.finite(elo_tau_days) && elo_tau_days > 0) {
+    gap_end <- pmax(0, as_of_num - last_d)
+    excess_end <- pmax(0, gap_end - elo_grace_days)
+    decay_idx <- !is.na(elo_v) & !is.na(last_d) & (elo_v > elo_baseline) & (excess_end > 0)
+    if (any(decay_idx)) {
+      phi_end <- exp(-excess_end[decay_idx] / elo_tau_days)
+      elo_v[decay_idx] <- elo_baseline + (elo_v[decay_idx] - elo_baseline) * phi_end
+    }
   }
 
   ord_keys <- order(all_keys)
@@ -306,8 +357,15 @@ compute_darts_elo <- function(matches,
 #' @param q_day Process variance growth per calendar day of layoff (default `0.015`).
 #' @param q_match Process variance added per match played (default `0.08`).
 #' @param r_obs Baseline single-match 3DA observation variance (default `32.0`).
-#' @param mu0 Initial prior 3DA mean for unseen players (default `84.0`).
-#' @param p0 Initial prior 3DA variance for unseen players (default `25.0`).
+#' @param mu0 Initial prior 3DA mean for unseen players and replacement target
+#'   for Ornstein-Uhlenbeck inactivity decay (default `84.0`).
+#' @param p0 Initial prior 3DA variance for unseen players and stationary
+#'   Ornstein-Uhlenbeck variance (default `25.0`).
+#' @param grace_days Active-play grace period in days before Ornstein-Uhlenbeck
+#'   inactivity mean reversion begins (default `60`).
+#' @param tau_days Exponential Ornstein-Uhlenbeck mean-reversion time constant
+#'   in days for above-replacement players after `grace_days` of inactivity
+#'   (default `540`, ~1-year half-life). Set to `Inf` to disable mean reversion.
 #' @return A tibble with `player_key`, `kalman_3da`, `kalman_sd`.
 #' @export
 compute_kalman_3da <- function(matches,
@@ -316,7 +374,9 @@ compute_kalman_3da <- function(matches,
                                q_match = 0.08,
                                r_obs = 32.0,
                                mu0 = 84.0,
-                               p0 = 25.0) {
+                               p0 = 25.0,
+                               grace_days = 60,
+                               tau_days = 540) {
   if (is.null(as_of_date)) {
     as_of_date <- max(matches$match_date, na.rm = TRUE)
   }
@@ -340,15 +400,33 @@ compute_kalman_3da <- function(matches,
   p_env  <- new.env(hash = TRUE, parent = emptyenv())
   d_env  <- new.env(hash = TRUE, parent = emptyenv())
 
+  project_ou <- function(mu_prev, P_prev, dd) {
+    P_rw <- min(30.0, P_prev + q_day * dd)
+    if (is.finite(tau_days) && tau_days > 0 && dd > grace_days) {
+      phi <- exp(-(dd - grace_days) / tau_days)
+      # Decay excess above tour replacement mu0 without inflating sub-replacement tiers upward
+      mu_out <- if (mu_prev > mu0) mu0 + (mu_prev - mu0) * phi else mu_prev
+      P_ou <- phi * phi * P_prev + p0 * (1.0 - phi * phi)
+      P_out <- min(30.0, max(P_rw, P_ou))
+      return(c(mu_out, P_out))
+    }
+    c(mu_prev, P_rw)
+  }
+
   upd <- function(k, cur_d, y, legs_w) {
     if (!is.finite(y) || y < 55 || y > 130) return(invisible(NULL))
     if (!exists(k, envir = mu_env, inherits = FALSE)) {
       mu_p <- mu0
       P_p  <- p0
     } else {
-      dd   <- max(0, as.numeric(cur_d - get(k, envir = d_env, inherits = FALSE)))
-      mu_p <- get(k, envir = mu_env, inherits = FALSE)
-      P_p  <- min(30.0, get(k, envir = p_env, inherits = FALSE) + q_day * dd)
+      dd <- max(0, as.numeric(cur_d - get(k, envir = d_env, inherits = FALSE)))
+      st <- project_ou(
+        get(k, envir = mu_env, inherits = FALSE),
+        get(k, envir = p_env, inherits = FALSE),
+        dd
+      )
+      mu_p <- st[1]
+      P_p  <- st[2]
     }
     R_eff <- r_obs / max(0.5, sqrt(legs_w / 10.0))
     P_p   <- P_p + q_match
@@ -374,16 +452,24 @@ compute_kalman_3da <- function(matches,
   if (length(keys) == 0L) {
     return(tibble::tibble(player_key = character(), kalman_3da = numeric(), kalman_sd = numeric()))
   }
-  k_mu <- vapply(keys, function(k) get(k, envir = mu_env, inherits = FALSE), numeric(1))
-  k_sd <- vapply(keys, function(k) {
+  k_mu <- numeric(length(keys))
+  k_sd <- numeric(length(keys))
+  for (j in seq_along(keys)) {
+    k <- keys[j]
     dd <- max(0, as.numeric(as_of_date - get(k, envir = d_env, inherits = FALSE)))
-    sqrt(min(30.0, get(k, envir = p_env, inherits = FALSE) + q_day * dd))
-  }, numeric(1))
+    st <- project_ou(
+      get(k, envir = mu_env, inherits = FALSE),
+      get(k, envir = p_env, inherits = FALSE),
+      dd
+    )
+    k_mu[j] <- st[1]
+    k_sd[j] <- sqrt(st[2])
+  }
 
   tibble::tibble(
     player_key = keys,
-    kalman_3da = unname(k_mu),
-    kalman_sd  = unname(k_sd)
+    kalman_3da = k_mu,
+    kalman_sd  = k_sd
   )
 }
 
@@ -545,6 +631,11 @@ compute_stage_split_eb <- function(matches,
 #'   [compute_kalman_3da()]. Set to `FALSE` for pure 2-horizon 30d/150d v6 ratings.
 #' @param kalman_weight Blend weight in `[0, 1]` applied to `kalman_3da` when
 #'   `use_kalman = TRUE` (default `0.50`).
+#' @param inact_grace_days Active-play grace period in days before inactivity
+#'   decay applies to Kalman 3DA, tier prior, BT prior, and Elo (default `60`).
+#' @param inact_tau_days Exponential inactivity decay time constant in days
+#'   toward tour replacement level (`84.0` 3DA / `-0.50` BT / `1420` Elo) after
+#'   `inact_grace_days` of inactivity (default `540`, ~1-year half-life).
 #' @return A tibble with one row per player.
 #' @export
 estimate_player_ratings <- function(matches,
@@ -554,7 +645,9 @@ estimate_player_ratings <- function(matches,
                                     leg_model = NULL,
                                     include_elo = TRUE,
                                     use_kalman = TRUE,
-                                    kalman_weight = 0.50) {
+                                    kalman_weight = 0.50,
+                                    inact_grace_days = 60,
+                                    inact_tau_days = 540) {
   if (is.null(as_of_date)) {
     as_of_date <- max(matches$match_date, na.rm = TRUE)
   }
@@ -564,9 +657,20 @@ estimate_player_ratings <- function(matches,
     dplyr::filter(!is.na(match_date), match_date <= as_of_date)
 
   # 1. Global time-decayed Ridge Bradley-Terry + optional dynamic Elo
-  bt_tbl  <- compute_darts_bt(df, as_of_date = as_of_date, half_life_days = max(150, half_life_days))
+  bt_tbl  <- compute_darts_bt(
+    df,
+    as_of_date = as_of_date,
+    half_life_days = max(150, half_life_days),
+    grace_days = inact_grace_days,
+    tau_days = inact_tau_days
+  )
   elo_tbl <- if (isTRUE(include_elo)) {
-    compute_darts_elo(df, as_of_date = as_of_date)$ratings
+    compute_darts_elo(
+      df,
+      as_of_date = as_of_date,
+      elo_grace_days = inact_grace_days,
+      elo_tau_days = inact_tau_days
+    )$ratings
   } else {
     NULL
   }
@@ -632,6 +736,8 @@ estimate_player_ratings <- function(matches,
     n_matches_365 = sum(days_ago <= 365),
     n_matches_90 = sum(days_ago <= 90),
     n_pro_matches = sum(is_pro_tier),
+    .eff_pro_matches = sum(time_w[is_pro_tier]),
+    .days_since_last = min(days_ago),
     n_major_matches = sum(tier == "major_tv"),
     n_stage_matches = sum(is_stage),
     pct_core_opp = mean(opp_in_core, na.rm = TRUE),
@@ -668,11 +774,23 @@ estimate_player_ratings <- function(matches,
     primary_tier = names(sort(table(tier), decreasing = TRUE))[1L]
   ), by = player_key]
 
+  replacement_3da <- 84.0
   avg_summary[, `:=`(
-    pro_trust = pmin(1, n_pro_matches / 15),
-    player_prior_3da = pmin(1, n_pro_matches / 15) * raw_tier_prior +
-      (1 - pmin(1, n_pro_matches / 15)) * pmin(raw_tier_prior, 83.5)
+    pro_trust = pmin(1, n_pro_matches / 15, .eff_pro_matches / 6),
+    .inact_decay = if (is.finite(inact_tau_days) && inact_tau_days > 0) {
+      exp(-pmax(0, .days_since_last - inact_grace_days) / inact_tau_days)
+    } else {
+      1.0
+    }
   )]
+  avg_summary[, .base_prior_3da := pro_trust * raw_tier_prior +
+    (1 - pro_trust) * pmin(raw_tier_prior, 83.5)]
+  avg_summary[, player_prior_3da := data.table::fifelse(
+    .base_prior_3da > replacement_3da,
+    replacement_3da + (.base_prior_3da - replacement_3da) * .inact_decay,
+    .base_prior_3da
+  )]
+  avg_summary[, c(".eff_pro_matches", ".days_since_last", ".inact_decay", ".base_prior_3da") := NULL]
   avg_summary[, `:=`(
     raw_avg_skill = data.table::fifelse(
       !is.na(raw_w_avg),
@@ -712,7 +830,12 @@ estimate_player_ratings <- function(matches,
 
   if (isTRUE(use_kalman) && is.finite(kalman_weight) && kalman_weight > 0) {
     kw <- min(1.0, max(0.0, as.numeric(kalman_weight)))
-    kal_tbl <- compute_kalman_3da(matches, as_of_date = as_of_date)
+    kal_tbl <- compute_kalman_3da(
+      matches,
+      as_of_date = as_of_date,
+      grace_days = inact_grace_days,
+      tau_days = inact_tau_days
+    )
     if (nrow(kal_tbl) > 0L) {
       avg_summary <- merge(avg_summary, data.table::as.data.table(kal_tbl), by = "player_key", all.x = TRUE, sort = FALSE)
       avg_summary[, avg_skill := data.table::fifelse(

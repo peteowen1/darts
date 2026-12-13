@@ -8,7 +8,10 @@ compute_darts_elo(
   matches,
   k_base = DARTS_DEFAULTS$elo_k_base,
   elo_scale = DARTS_DEFAULTS$elo_scale,
-  as_of_date = NULL
+  as_of_date = NULL,
+  elo_grace_days = 60,
+  elo_tau_days = 540,
+  elo_baseline = 1420
 )
 }
 \arguments{
@@ -20,6 +23,15 @@ compute_darts_elo(
 \item{elo_scale}{Elo logistic scale (default \code{400}).}
 
 \item{as_of_date}{Optional cutoff date.}
+
+\item{elo_grace_days}{Active-play grace period in days before asymptotic Elo
+inactivity decay begins (default \code{60}).}
+
+\item{elo_tau_days}{Exponential inactivity decay time constant in days toward
+\code{elo_baseline} (default \code{540}). Set to \code{Inf} to disable inactivity decay.}
+
+\item{elo_baseline}{Replacement Elo floor toward which above-baseline
+inactive players decay asymptotically (default \code{1420}).}
 }
 \value{
 A list with \code{ratings} and \code{history}.

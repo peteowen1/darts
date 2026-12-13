@@ -9,7 +9,10 @@ compute_darts_bt(
   as_of_date = NULL,
   half_life_days = 160,
   lambda = 8,
-  max_iter = 6L
+  max_iter = 6L,
+  grace_days = 60,
+  tau_days = 540,
+  replacement_bt = -0.5
 )
 }
 \arguments{
@@ -24,6 +27,16 @@ compute_darts_bt(
 (default \code{8.0}).}
 
 \item{max_iter}{Maximum IRLS Newton-Raphson iterations (default \code{6L}).}
+
+\item{grace_days}{Active-play grace period in days before inactivity decay
+applies to \code{mu0} (default \code{60}).}
+
+\item{tau_days}{Exponential Ornstein-Uhlenbeck decay time constant in days
+toward \code{replacement_bt} after \code{grace_days} of inactivity (default \code{540},
+~1-year half-life). Set to \code{Inf} to disable inactivity decay.}
+
+\item{replacement_bt}{Tour replacement Bradley-Terry baseline for inactive
+decay (default \code{-0.50}).}
 }
 \value{
 A tibble with \code{player_key}, \code{bt_theta}, \code{bt_pro_matches}.
