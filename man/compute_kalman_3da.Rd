@@ -11,7 +11,9 @@ compute_kalman_3da(
   q_match = 0.08,
   r_obs = 32,
   mu0 = 84,
-  p0 = 25
+  p0 = 25,
+  grace_days = 60,
+  tau_days = 540
 )
 }
 \arguments{
@@ -26,9 +28,18 @@ compute_kalman_3da(
 
 \item{r_obs}{Baseline single-match 3DA observation variance (default \code{32.0}).}
 
-\item{mu0}{Initial prior 3DA mean for unseen players (default \code{84.0}).}
+\item{mu0}{Initial prior 3DA mean for unseen players and replacement target
+for Ornstein-Uhlenbeck inactivity decay (default \code{84.0}).}
 
-\item{p0}{Initial prior 3DA variance for unseen players (default \code{25.0}).}
+\item{p0}{Initial prior 3DA variance for unseen players and stationary
+Ornstein-Uhlenbeck variance (default \code{25.0}).}
+
+\item{grace_days}{Active-play grace period in days before Ornstein-Uhlenbeck
+inactivity mean reversion begins (default \code{60}).}
+
+\item{tau_days}{Exponential Ornstein-Uhlenbeck mean-reversion time constant
+in days for above-replacement players after \code{grace_days} of inactivity
+(default \code{540}, ~1-year half-life). Set to \code{Inf} to disable mean reversion.}
 }
 \value{
 A tibble with \code{player_key}, \code{kalman_3da}, \code{kalman_sd}.

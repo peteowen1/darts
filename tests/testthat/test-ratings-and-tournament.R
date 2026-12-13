@@ -260,3 +260,103 @@ test_that("compute_stage_split_eb and adjust_darts_stage_split respect causality
   expect_gt(sim_ss$r1_matchups$p1_win_exact[1], sim_base$r1_matchups$p1_win_exact[1] + 0.08)
   expect_gt(sim_ss$summary$p_Winner[1], sim_base$summary$p_Winner[1])
 })
+
+test_that("inactivity decay cleanly reverts retired stars to replacement without hurting active or low-tier players", {
+  # Use distinct opponents per cohort so Elo rises cleanly above 1600 for both active and retired stars
+  m_active <- tibble::tibble(
+    match_id = sprintf("act_%02d", 1:25),
+    match_date = as.Date("2026-11-01") + (1:25),
+    tier = rep("euro_tour", 25),
+    is_sets = rep(FALSE, 25),
+    p1_key = rep("active star", 25), p1_name = rep("Active Star", 25),
+    p2_key = sprintf("act_opp_%02d", 1:25), p2_name = sprintf("Act Opp %02d", 1:25),
+    p1_score = rep(6L, 25), p2_score = rep(2L, 25),
+    p1_avg = rep(101.0, 25), p2_avg = rep(92.0, 25)
+  )
+  m_legend <- tibble::tibble(
+    match_id = sprintf("leg_%02d", 1:30),
+    match_date = as.Date("2016-10-01") + (1:30),
+    tier = rep("euro_tour", 30),
+    is_sets = rep(FALSE, 30),
+    p1_key = rep("retired legend", 30), p1_name = rep("Retired Legend", 30),
+    p2_key = sprintf("leg_opp_%02d", 1:30), p2_name = sprintf("Leg Opp %02d", 1:30),
+    p1_score = rep(6L, 30), p2_score = rep(1L, 30),
+    p1_avg = rep(105.0, 30), p2_avg = rep(92.0, 30)
+  )
+  m_ret3y <- tibble::tibble(
+    match_id = sprintf("r3y_%02d", 1:25),
+    match_date = as.Date("2023-02-01") + (1:25),
+    tier = rep("euro_tour", 25),
+    is_sets = rep(FALSE, 25),
+    p1_key = rep("retired 3y", 25), p1_name = rep("Retired 3Y", 25),
+    p2_key = sprintf("r3y_opp_%02d", 1:25), p2_name = sprintf("R3Y Opp %02d", 1:25),
+    p1_score = rep(6L, 25), p2_score = rep(3L, 25),
+    p1_avg = rep(97.0, 25), p2_avg = rep(92.0, 25)
+  )
+  m_comeback <- tibble::tibble(
+    match_id = c(sprintf("cb_%02d", 1:25), "cb_ret"),
+    match_date = c(as.Date("2023-01-01") + (1:25), as.Date("2026-12-10")),
+    tier = rep("major_tv", 26),
+    is_sets = rep(FALSE, 26),
+    p1_key = rep("comeback star", 26), p1_name = rep("Comeback Star", 26),
+    p2_key = c(sprintf("cb_opp_%02d", 1:25), "act_opp_01"),
+    p2_name = c(sprintf("CB Opp %02d", 1:25), "Act Opp 01"),
+    p1_score = c(rep(6L, 25), 2L), p2_score = c(rep(3L, 25), 6L),
+    p1_avg = c(rep(98.0, 25), 85.0), p2_avg = rep(92.0, 26)
+  )
+  m_low <- tibble::tibble(
+    match_id = sprintf("low_%02d", 1:25),
+    match_date = as.Date("2022-06-01") + (1:25),
+    tier = rep("womens_series", 25),
+    is_sets = rep(FALSE, 25),
+    p1_key = rep("retired low", 25), p1_name = rep("Retired Low", 25),
+    p2_key = rep("club opp", 25),    p2_name = rep("Club Opp", 25),
+    p1_score = rep(4L, 25), p2_score = rep(2L, 25),
+    p1_avg = rep(74.0, 25), p2_avg = rep(70.0, 25)
+  )
+
+  m_all <- dplyr::bind_rows(m_active, m_legend, m_ret3y, m_comeback, m_low)
+  as_of <- as.Date("2026-12-13")
+
+  # 1. Kalman OU projection to as_of_date
+  kal <- compute_kalman_3da(m_all, as_of_date = as_of)
+  expect_gt(kal$kalman_3da[kal$player_key == "active star"], 98.0)
+  expect_lt(kal$kalman_3da[kal$player_key == "retired legend"], 84.1)
+  expect_lt(kal$kalman_3da[kal$player_key == "retired 3y"], 85.5)
+  # Sub-replacement player does NOT inflate upward toward 84.0
+  expect_lt(kal$kalman_3da[kal$player_key == "retired low"], 77.0)
+
+  # 2. Bradley-Terry inactivity decay toward replacement (-0.50)
+  bt <- compute_darts_bt(m_all, as_of_date = as_of)
+  expect_gt(bt$bt_theta[bt$player_key == "active star"], 0.5)
+  expect_lt(bt$bt_theta[bt$player_key == "retired legend"], -0.49)
+  expect_lt(bt$bt_theta[bt$player_key == "retired 3y"], -0.45)
+  expect_lt(bt$bt_theta[bt$player_key == "retired low"], -0.70)
+
+  # 3. Elo asymptotic projection to as_of_date without 15% cap
+  el_peak <- compute_darts_elo(m_all, as_of_date = as.Date("2016-11-05"))$ratings
+  expect_gt(el_peak$elo[el_peak$player_key == "retired legend"], 1650)
+  el <- compute_darts_elo(m_all, as_of_date = as_of)$ratings
+  expect_gt(el$elo[el$player_key == "active star"], 1650)
+  expect_lt(el$elo[el$player_key == "retired legend"], 1421)
+  expect_lt(el$elo[el$player_key == "retired 3y"], 1460)
+
+  # 4. Integrated estimate_player_ratings()
+  rat <- estimate_player_ratings(m_all, as_of_date = as_of)
+  r_act <- rat[rat$player_key == "active star", ]
+  r_leg <- rat[rat$player_key == "retired legend", ]
+  r_3y  <- rat[rat$player_key == "retired 3y", ]
+  r_cb  <- rat[rat$player_key == "comeback star", ]
+  r_low <- rat[rat$player_key == "retired low", ]
+
+  expect_equal(r_act$itg_rank, 1L)
+  expect_gt(r_act$itg_rating, 98.0)
+  expect_lt(r_leg$avg_skill, 84.5)
+  expect_lt(r_leg$player_prior_3da, 84.5)
+  expect_lt(r_3y$avg_skill, 85.5)
+  # 1-match comeback at 85.0 does not snap player_prior_3da or avg_skill back to 93
+  expect_lt(r_cb$player_prior_3da, 87.0)
+  expect_lt(r_cb$avg_skill, 87.5)
+  # Low-tier retired player stays below replacement (no artificial upward drift)
+  expect_lt(r_low$avg_skill, 78.0)
+})
