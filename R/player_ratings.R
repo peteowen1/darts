@@ -339,6 +339,113 @@ compute_darts_elo <- function(matches,
   list(ratings = ratings, history = df)
 }
 
+#' Longitudinal Player-FE Concave Darts Age Curve
+#'
+#' Evaluates the empirically estimated longitudinal within-player fixed-effects
+#' concave age curve for 3-dart average (`peak_age = 41.5`, `-1.7` 3DA at age
+#' 50, `-4.3` at age 55, `-8.1` at age 60), fitted strictly on Tune seasons
+#' (`<= 2023`) and validated out-of-sample across 2024-2026 (`M5_AgePure_1x`).
+#'
+#' @param age Numeric vector of player ages in years. Non-finite or `NA` values
+#'   return `0.0`.
+#' @param peak_age Peak performance age in years (default `41.5`).
+#' @param c_young Pre-peak quadratic curvature in 3DA per squared year
+#'   (default `0.0013553753942900048`).
+#' @param c_old Post-peak quadratic curvature in 3DA per squared year
+#'   (default `0.02354696831413344`).
+#' @return Numeric vector of relative 3DA adjustments (`0.0` at `peak_age`).
+#' @export
+darts_age_curve_mu <- function(age,
+                               peak_age = 41.5,
+                               c_young = 0.0013553753942900048,
+                               c_old = 0.02354696831413344) {
+  a <- suppressWarnings(as.numeric(age))
+  v <- -c_young * pmax(0, peak_age - a)^2 - c_old * pmax(0, a - peak_age)^2
+  ifelse(is.finite(a), v, 0.0)
+}
+
+#' Additive Longitudinal Age Delta Between Two Ages
+#'
+#' Computes the additive 3DA age transition `mu(age_now) - mu(age_last)` using
+#' [darts_age_curve_mu()], with graceful `0.0` fallback when either age is
+#' missing/non-finite or `age_now <= age_last`. Defaults to `decline_only = TRUE`
+#' (strictly `<= 0`) so idle young players below peak age do not accrue phantom
+#' skill gains during layoffs.
+#'
+#' @param age_now Numeric vector of current/target ages in years.
+#' @param age_last Numeric vector of prior/reference ages in years.
+#' @param peak_age Peak performance age in years (default `41.5`).
+#' @param c_young Pre-peak quadratic curvature (default `0.0013553753942900048`).
+#' @param c_old Post-peak quadratic curvature (default `0.02354696831413344`).
+#' @param decline_only Logical; if `TRUE` (default), clamps positive pre-peak
+#'   deltas to `0.0` (matching validated `M5_AgePure_1x`).
+#' @param max_penalty Lower bound on cumulative age penalty in 3DA points
+#'   (default `-12.0`). Set to `-Inf` to disable.
+#' @return Numeric vector of additive 3DA deltas (`0.0` when DOB is missing).
+#' @export
+darts_age_curve_delta <- function(age_now,
+                                  age_last,
+                                  peak_age = 41.5,
+                                  c_young = 0.0013553753942900048,
+                                  c_old = 0.02354696831413344,
+                                  decline_only = TRUE,
+                                  max_penalty = -12.0) {
+  a_now  <- suppressWarnings(as.numeric(age_now))
+  a_last <- suppressWarnings(as.numeric(age_last))
+  n_out <- max(length(a_now), length(a_last))
+  if (n_out == 0L) return(numeric(0))
+  a_now  <- rep_len(a_now, n_out)
+  a_last <- rep_len(a_last, n_out)
+
+  ok <- is.finite(a_now) & is.finite(a_last) & (a_now > a_last)
+  raw <- darts_age_curve_mu(a_now, peak_age = peak_age, c_young = c_young, c_old = c_old) -
+    darts_age_curve_mu(a_last, peak_age = peak_age, c_young = c_young, c_old = c_old)
+  if (isTRUE(decline_only)) {
+    raw <- pmin(0.0, raw)
+  }
+  if (is.finite(max_penalty)) {
+    raw <- pmax(as.numeric(max_penalty), raw)
+  }
+  ifelse(ok, raw, 0.0)
+}
+
+# Internal helper: normalize player DOB input (data.frame with player_key + dob,
+# or named vector of Date/ISO strings) to a named numeric vector of epoch days.
+.parse_player_dob <- function(player_dob) {
+  empty <- stats::setNames(numeric(0), character(0))
+  if (is.null(player_dob)) return(empty)
+  if (is.data.frame(player_dob)) {
+    if (nrow(player_dob) == 0L || !("dob" %in% names(player_dob))) return(empty)
+    keys <- if ("player_key" %in% names(player_dob)) {
+      as.character(player_dob$player_key)
+    } else if ("player_name" %in% names(player_dob)) {
+      make_player_key(normalize_player_name(player_dob$player_name))
+    } else {
+      return(empty)
+    }
+    dobs <- suppressWarnings(as.Date(player_dob$dob))
+    ok <- !is.na(keys) & nzchar(keys) & !is.na(dobs)
+    if (!any(ok)) return(empty)
+    keys <- keys[ok]
+    dobs <- as.numeric(dobs[ok])
+    keep <- !duplicated(keys)
+    return(stats::setNames(dobs[keep], keys[keep]))
+  }
+  nms <- names(player_dob)
+  if (is.null(nms)) return(empty)
+  dobs <- if (inherits(player_dob, "Date")) {
+    as.numeric(player_dob)
+  } else {
+    as.numeric(suppressWarnings(as.Date(as.character(player_dob))))
+  }
+  ok <- !is.na(nms) & nzchar(nms) & is.finite(dobs)
+  if (!any(ok)) return(empty)
+  nms <- nms[ok]
+  dobs <- dobs[ok]
+  keep <- !duplicated(nms)
+  stats::setNames(dobs[keep], nms[keep])
+}
+
 #' Compute strictly-causal Online Adaptive State-Space Kalman Filter 3DA ratings
 #'
 #' Processes matches chronologically with layoff-proportional process noise
@@ -366,6 +473,16 @@ compute_darts_elo <- function(matches,
 #' @param tau_days Exponential Ornstein-Uhlenbeck mean-reversion time constant
 #'   in days for above-replacement players after `grace_days` of inactivity
 #'   (default `540`, ~1-year half-life). Set to `Inf` to disable mean reversion.
+#' @param player_dob Optional player date-of-birth metadata (data frame with
+#'   `player_key` and `dob`, or named vector of `Date`/ISO strings keyed by
+#'   `player_key`). When supplied, layers the additive longitudinal concave age
+#'   delta [darts_age_curve_delta()] on top of OU layoff decay; gracefully
+#'   defaults to `0` delta when DOB is missing.
+#' @param age_peak Peak age in years for [darts_age_curve_delta()] (default `41.5`).
+#' @param age_c_young Pre-peak curvature for [darts_age_curve_delta()]
+#'   (default `0.0013553753942900048`).
+#' @param age_c_old Post-peak curvature for [darts_age_curve_delta()]
+#'   (default `0.02354696831413344`).
 #' @return A tibble with `player_key`, `kalman_3da`, `kalman_sd`.
 #' @export
 compute_kalman_3da <- function(matches,
@@ -376,7 +493,11 @@ compute_kalman_3da <- function(matches,
                                mu0 = 84.0,
                                p0 = 25.0,
                                grace_days = 60,
-                               tau_days = 540) {
+                               tau_days = 540,
+                               player_dob = NULL,
+                               age_peak = 41.5,
+                               age_c_young = 0.0013553753942900048,
+                               age_c_old = 0.02354696831413344) {
   if (is.null(as_of_date)) {
     as_of_date <- max(matches$match_date, na.rm = TRUE)
   }
@@ -400,7 +521,15 @@ compute_kalman_3da <- function(matches,
   p_env  <- new.env(hash = TRUE, parent = emptyenv())
   d_env  <- new.env(hash = TRUE, parent = emptyenv())
 
-  project_ou <- function(mu_prev, P_prev, dd) {
+  dob_lut <- .parse_player_dob(player_dob)
+  dob_env <- new.env(hash = TRUE, parent = emptyenv())
+  if (length(dob_lut) > 0L) {
+    for (dk in names(dob_lut)) {
+      assign(dk, unname(dob_lut[[dk]]), envir = dob_env)
+    }
+  }
+
+  project_ou <- function(mu_prev, P_prev, dd, dob_num = NA_real_, prev_d_num = NA_real_, cur_d_num = NA_real_) {
     P_rw <- min(30.0, P_prev + q_day * dd)
     if (is.finite(tau_days) && tau_days > 0 && dd > grace_days) {
       phi <- exp(-(dd - grace_days) / tau_days)
@@ -408,9 +537,20 @@ compute_kalman_3da <- function(matches,
       mu_out <- if (mu_prev > mu0) mu0 + (mu_prev - mu0) * phi else mu_prev
       P_ou <- phi * phi * P_prev + p0 * (1.0 - phi * phi)
       P_out <- min(30.0, max(P_rw, P_ou))
-      return(c(mu_out, P_out))
+    } else {
+      mu_out <- mu_prev
+      P_out <- P_rw
     }
-    c(mu_prev, P_rw)
+    if (is.finite(dob_num) && is.finite(prev_d_num) && is.finite(cur_d_num) && cur_d_num > prev_d_num) {
+      a_last <- (prev_d_num - dob_num) / 365.25
+      a_now  <- (cur_d_num - dob_num) / 365.25
+      d_age  <- darts_age_curve_delta(
+        age_now = a_now, age_last = a_last,
+        peak_age = age_peak, c_young = age_c_young, c_old = age_c_old
+      )
+      mu_out <- max(55.0, mu_out + d_age)
+    }
+    c(mu_out, P_out)
   }
 
   upd <- function(k, cur_d, y, legs_w) {
@@ -419,11 +559,16 @@ compute_kalman_3da <- function(matches,
       mu_p <- mu0
       P_p  <- p0
     } else {
-      dd <- max(0, as.numeric(cur_d - get(k, envir = d_env, inherits = FALSE)))
+      prev_d <- get(k, envir = d_env, inherits = FALSE)
+      dd <- max(0, as.numeric(cur_d - prev_d))
+      dob_n <- if (exists(k, envir = dob_env, inherits = FALSE)) get(k, envir = dob_env, inherits = FALSE) else NA_real_
       st <- project_ou(
         get(k, envir = mu_env, inherits = FALSE),
         get(k, envir = p_env, inherits = FALSE),
-        dd
+        dd,
+        dob_num = dob_n,
+        prev_d_num = as.numeric(prev_d),
+        cur_d_num = as.numeric(cur_d)
       )
       mu_p <- st[1]
       P_p  <- st[2]
@@ -454,13 +599,19 @@ compute_kalman_3da <- function(matches,
   }
   k_mu <- numeric(length(keys))
   k_sd <- numeric(length(keys))
+  as_of_num <- as.numeric(as_of_date)
   for (j in seq_along(keys)) {
     k <- keys[j]
-    dd <- max(0, as.numeric(as_of_date - get(k, envir = d_env, inherits = FALSE)))
+    prev_d <- get(k, envir = d_env, inherits = FALSE)
+    dd <- max(0, as.numeric(as_of_date - prev_d))
+    dob_n <- if (exists(k, envir = dob_env, inherits = FALSE)) get(k, envir = dob_env, inherits = FALSE) else NA_real_
     st <- project_ou(
       get(k, envir = mu_env, inherits = FALSE),
       get(k, envir = p_env, inherits = FALSE),
-      dd
+      dd,
+      dob_num = dob_n,
+      prev_d_num = as.numeric(prev_d),
+      cur_d_num = as_of_num
     )
     k_mu[j] <- st[1]
     k_sd[j] <- sqrt(st[2])
@@ -636,6 +787,17 @@ compute_stage_split_eb <- function(matches,
 #' @param inact_tau_days Exponential inactivity decay time constant in days
 #'   toward tour replacement level (`84.0` 3DA / `-0.50` BT / `1420` Elo) after
 #'   `inact_grace_days` of inactivity (default `540`, ~1-year half-life).
+#' @param player_dob Optional player date-of-birth metadata (data frame with
+#'   `player_key` and `dob`, or named vector of `Date`/ISO strings keyed by
+#'   `player_key`). Layers the longitudinal concave age curve
+#'   [darts_age_curve_delta()] (`peak_age = 41.5`) cleanly on top of directional
+#'   OU layoff decay in both Kalman 3DA and 2-horizon `avg_skill_2h`, with
+#'   graceful `0` fallback when DOB is missing.
+#' @param age_peak Peak age in years for [darts_age_curve_delta()] (default `41.5`).
+#' @param age_c_young Pre-peak curvature for [darts_age_curve_delta()]
+#'   (default `0.0013553753942900048`).
+#' @param age_c_old Post-peak curvature for [darts_age_curve_delta()]
+#'   (default `0.02354696831413344`).
 #' @return A tibble with one row per player.
 #' @export
 estimate_player_ratings <- function(matches,
@@ -647,7 +809,11 @@ estimate_player_ratings <- function(matches,
                                     use_kalman = TRUE,
                                     kalman_weight = 0.50,
                                     inact_grace_days = 60,
-                                    inact_tau_days = 540) {
+                                    inact_tau_days = 540,
+                                    player_dob = NULL,
+                                    age_peak = 41.5,
+                                    age_c_young = 0.0013553753942900048,
+                                    age_c_old = 0.02354696831413344) {
   if (is.null(as_of_date)) {
     as_of_date <- max(matches$match_date, na.rm = TRUE)
   }
@@ -738,6 +904,10 @@ estimate_player_ratings <- function(matches,
     n_pro_matches = sum(is_pro_tier),
     .eff_pro_matches = sum(time_w[is_pro_tier]),
     .days_since_last = min(days_ago),
+    .eff_days_ago = {
+      w <- eff_w[valid_avg]; d <- days_ago[valid_avg]
+      if (sum(w) > 0) sum(w * d) / sum(w) else min(days_ago)
+    },
     n_major_matches = sum(tier == "major_tv"),
     n_stage_matches = sum(is_stage),
     pct_core_opp = mean(opp_in_core, na.rm = TRUE),
@@ -813,18 +983,33 @@ estimate_player_ratings <- function(matches,
   ), by = player_key]
   avg_summary <- merge(avg_summary, adj_sum, by = "player_key", all.x = TRUE, sort = FALSE)
 
-  avg_summary[, `:=`(
-    avg_skill_2h = data.table::fifelse(
+  avg_summary[, avg_skill_2h := data.table::fifelse(
       !is.na(adj_w_avg),
       (eff_legs_total * adj_w_avg + prior_legs * player_prior_3da) / (eff_legs_total + prior_legs),
       raw_avg_skill
-    ),
-    stage_delta = data.table::fifelse(
+    )]
+  avg_summary[, stage_delta := data.table::fifelse(
       !is.na(stage_w_avg) & !is.na(floor_w_avg) & eff_legs_stage >= 20,
       (eff_legs_stage / (eff_legs_stage + 140)) * (stage_w_avg - floor_w_avg),
       0
+    )]
+
+  # Layer longitudinal Player-FE concave age curve (peak = 41.5, graceful 0 when DOB missing)
+  dob_lut <- .parse_player_dob(player_dob)
+  as_of_num <- as.numeric(as_of_date)
+  dob_vec <- if (length(dob_lut) > 0L) unname(dob_lut[avg_summary$player_key]) else rep(NA_real_, nrow(avg_summary))
+  avg_summary[, `:=`(
+    age = ifelse(is.finite(dob_vec), (as_of_num - dob_vec) / 365.25, NA_real_),
+    age_delta_3da = darts_age_curve_delta(
+      age_now = ifelse(is.finite(dob_vec), (as_of_num - dob_vec) / 365.25, NA_real_),
+      age_last = ifelse(is.finite(dob_vec), (as_of_num - .eff_days_ago - dob_vec) / 365.25, NA_real_),
+      peak_age = age_peak,
+      c_young = age_c_young,
+      c_old = age_c_old
     )
   )]
+  avg_summary[, avg_skill_2h := pmax(55.0, avg_skill_2h + age_delta_3da)]
+  avg_summary[, .eff_days_ago := NULL]
   avg_summary[, avg_skill := avg_skill_2h]
   avg_summary[, stage_delta := pmax(-3, pmin(3, stage_delta))]
 
@@ -834,7 +1019,11 @@ estimate_player_ratings <- function(matches,
       matches,
       as_of_date = as_of_date,
       grace_days = inact_grace_days,
-      tau_days = inact_tau_days
+      tau_days = inact_tau_days,
+      player_dob = player_dob,
+      age_peak = age_peak,
+      age_c_young = age_c_young,
+      age_c_old = age_c_old
     )
     if (nrow(kal_tbl) > 0L) {
       avg_summary <- merge(avg_summary, data.table::as.data.table(kal_tbl), by = "player_key", all.x = TRUE, sort = FALSE)

@@ -23,6 +23,8 @@ dir.create(itg_dir, recursive = TRUE, showWarnings = FALSE)
 cli_h1("1. Loading and unifying match & PBP datasets")
 draw <- read_parquet(file.path(cache_dir, "wc2027_draw.parquet"))
 oom  <- read_parquet(file.path(cache_dir, "pdc_oom.parquet"))
+pdc_dob_file <- file.path(cache_dir, "pdc_participants.parquet")
+pdc_dob <- if (file.exists(pdc_dob_file)) read_parquet(pdc_dob_file) else NULL
 mc   <- read_parquet(file.path(cache_dir, "mastercaller_majors.parquet"))
 dc   <- read_parquet(file.path(cache_dir, "dc_matches_raw.parquet"))
 et_file <- file.path(cache_dir, "mastercaller_eurotour.parquet")
@@ -84,7 +86,7 @@ oos_legs_list <- list()
 for (i in seq_along(eval_dates)) {
   d_cut <- eval_dates[i]
   d_end <- if (i < length(eval_dates)) eval_dates[i + 1L] else as.Date("2026-12-01")
-  rat_pre <- estimate_player_ratings(all_matches, match_pbp = match_pbp, as_of_date = d_cut - 1L, include_elo = FALSE)
+  rat_pre <- estimate_player_ratings(all_matches, match_pbp = match_pbp, as_of_date = d_cut - 1L, include_elo = FALSE, player_dob = pdc_dob)
 
   m_slice <- all_matches |>
     filter(match_date >= d_cut, match_date < d_end, p1_score != p2_score) |>
@@ -142,7 +144,7 @@ best_msd_legs <- sd_grid[which.min(ll_legs_grid)]
 
 # 4. Retrospective 2026 PDC World Championship Backtest (ZERO LEAKAGE: as-of 2025-12-10!)
 cli_h1("4. Retrospective 2026 PDC World Championship Backtest (as-of 2025-12-10)")
-rat_wc26 <- estimate_player_ratings(all_matches, match_pbp = match_pbp, as_of_date = as.Date("2025-12-10"), include_elo = FALSE)
+rat_wc26 <- estimate_player_ratings(all_matches, match_pbp = match_pbp, as_of_date = as.Date("2025-12-10"), include_elo = FALSE, player_dob = pdc_dob)
 wc26_actual <- all_matches |>
   filter(tournament == "pdc-world-championship", year == 2026L) |>
   left_join(rat_wc26 |> select(p1_key = player_key, avg1 = avg_skill, bt1 = bt_theta, cva1 = finishing_cva, stg1 = stage_delta), by = "p1_key") |>
@@ -253,7 +255,8 @@ cli_h1("5. Estimating final v5 player ratings (Two-Horizon Ridge BT + DIDO + Ski
 as_of_now <- max(Sys.Date(), max(all_matches$match_date, na.rm = TRUE))
 ratings <- estimate_player_ratings(all_matches, match_pbp = match_pbp,
                                    as_of_date = as_of_now,
-                                   leg_model = leg_model_final) |>
+                                   leg_model = leg_model_final,
+                                   player_dob = pdc_dob) |>
   left_join(oom |> select(player_key, oom_rank, prize_money_k), by = "player_key")
 
 # Ensure all 128 WC 2027 draw players appear in ratings.parquet (unseen international qualifiers get calibrated 83.0 prior)
@@ -286,6 +289,8 @@ if (nrow(missing_wc) > 0L) {
     pro_trust = 0,
     player_prior_3da = 83.0,
     avg_skill = 83.0,
+    age = NA_real_,
+    age_delta_3da = 0.0,
     stage_delta = 0,
     stage_split_eb = 0,
     bt_theta = -0.35,
