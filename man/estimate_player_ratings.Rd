@@ -14,7 +14,11 @@ estimate_player_ratings(
   use_kalman = TRUE,
   kalman_weight = 0.5,
   inact_grace_days = 60,
-  inact_tau_days = 540
+  inact_tau_days = 540,
+  player_dob = NULL,
+  age_peak = 41.5,
+  age_c_young = 0.0013553753942900048,
+  age_c_old = 0.02354696831413344
 )
 }
 \arguments{
@@ -45,6 +49,21 @@ decay applies to Kalman 3DA, tier prior, BT prior, and Elo (default \code{60}).}
 \item{inact_tau_days}{Exponential inactivity decay time constant in days
 toward tour replacement level (\code{84.0} 3DA / \code{-0.50} BT / \code{1420} Elo) after
 \code{inact_grace_days} of inactivity (default \code{540}, ~1-year half-life).}
+
+\item{player_dob}{Optional player date-of-birth metadata (data frame with
+\code{player_key} and \code{dob}, or named vector of \code{Date}/ISO strings keyed by
+\code{player_key}). Layers the longitudinal concave age curve
+\code{\link[=darts_age_curve_delta]{darts_age_curve_delta()}} (\code{peak_age = 41.5}) cleanly on top of directional
+OU layoff decay in both Kalman 3DA and 2-horizon \code{avg_skill_2h}, with
+graceful \code{0} fallback when DOB is missing.}
+
+\item{age_peak}{Peak age in years for \code{\link[=darts_age_curve_delta]{darts_age_curve_delta()}} (default \code{41.5}).}
+
+\item{age_c_young}{Pre-peak curvature for \code{\link[=darts_age_curve_delta]{darts_age_curve_delta()}}
+(default \code{0.0013553753942900048}).}
+
+\item{age_c_old}{Post-peak curvature for \code{\link[=darts_age_curve_delta]{darts_age_curve_delta()}}
+(default \code{0.02354696831413344}).}
 }
 \value{
 A tibble with one row per player.

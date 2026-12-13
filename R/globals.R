@@ -65,5 +65,6 @@ utils::globalVariables(c(
   "n180", "opp_avg_adj", "pbp_3da", "pbp_avg_w", "pbp_w180_f", "pbp_wl_f",
   "pre_avg_skill", "prior_180_per_leg", "rate_180_per_leg", "scoring_offset",
   "stage_split_eb", "wf",
-  ".base_prior_3da", ".days_since_last", ".eff_pro_matches", ".inact_decay", "d", "idx", "pro_trust"
+  ".base_prior_3da", ".days_since_last", ".eff_days_ago", ".eff_pro_matches", ".inact_decay",
+  "age", "age_delta_3da", "d", "idx", "pro_trust"
 ))

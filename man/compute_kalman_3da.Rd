@@ -13,7 +13,11 @@ compute_kalman_3da(
   mu0 = 84,
   p0 = 25,
   grace_days = 60,
-  tau_days = 540
+  tau_days = 540,
+  player_dob = NULL,
+  age_peak = 41.5,
+  age_c_young = 0.0013553753942900048,
+  age_c_old = 0.02354696831413344
 )
 }
 \arguments{
@@ -40,6 +44,20 @@ inactivity mean reversion begins (default \code{60}).}
 \item{tau_days}{Exponential Ornstein-Uhlenbeck mean-reversion time constant
 in days for above-replacement players after \code{grace_days} of inactivity
 (default \code{540}, ~1-year half-life). Set to \code{Inf} to disable mean reversion.}
+
+\item{player_dob}{Optional player date-of-birth metadata (data frame with
+\code{player_key} and \code{dob}, or named vector of \code{Date}/ISO strings keyed by
+\code{player_key}). When supplied, layers the additive longitudinal concave age
+delta \code{\link[=darts_age_curve_delta]{darts_age_curve_delta()}} on top of OU layoff decay; gracefully
+defaults to \code{0} delta when DOB is missing.}
+
+\item{age_peak}{Peak age in years for \code{\link[=darts_age_curve_delta]{darts_age_curve_delta()}} (default \code{41.5}).}
+
+\item{age_c_young}{Pre-peak curvature for \code{\link[=darts_age_curve_delta]{darts_age_curve_delta()}}
+(default \code{0.0013553753942900048}).}
+
+\item{age_c_old}{Post-peak curvature for \code{\link[=darts_age_curve_delta]{darts_age_curve_delta()}}
+(default \code{0.02354696831413344}).}
 }
 \value{
 A tibble with \code{player_key}, \code{kalman_3da}, \code{kalman_sd}.

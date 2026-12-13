@@ -360,3 +360,84 @@ test_that("inactivity decay cleanly reverts retired stars to replacement without
   # Low-tier retired player stays below replacement (no artificial upward drift)
   expect_lt(r_low$avg_skill, 78.0)
 })
+
+test_that("longitudinal concave age curve (peak=41.5) layers cleanly over OU decay with graceful missing-DOB fallback", {
+  # 1. Exact empirical curve checkpoints: peak = 41.5, -1.7 @ 50, -4.3 @ 55, -8.1 @ 60
+  expect_equal(darts_age_curve_mu(41.5), 0.0, tolerance = 1e-12)
+  expect_equal(darts_age_curve_mu(50.0), -1.701, tolerance = 0.01)
+  expect_equal(darts_age_curve_mu(55.0), -4.291, tolerance = 0.01)
+  expect_equal(darts_age_curve_mu(60.0), -8.059, tolerance = 0.01)
+  expect_equal(darts_age_curve_mu(NA_real_), 0.0)
+
+  # 2. Additive delta: 0 for missing DOB, 0 for pre-peak (decline_only), strictly negative past 41.5
+  expect_equal(darts_age_curve_delta(NA_real_, 50.0), 0.0)
+  expect_equal(darts_age_curve_delta(55.0, NA_real_), 0.0)
+  expect_equal(darts_age_curve_delta(30.0, 26.0), 0.0)
+  expect_equal(darts_age_curve_delta(55.0, 50.0), darts_age_curve_mu(55.0) - darts_age_curve_mu(50.0), tolerance = 1e-12)
+  expect_lt(darts_age_curve_delta(55.0, 50.0), -2.5)
+  expect_gt(darts_age_curve_delta(55.0, 50.0), -2.7)
+
+  # 3. Integration with compute_kalman_3da() and estimate_player_ratings():
+  #    Identical match histories for a 58yo veteran (DOB known), a 28yo prime player (DOB known),
+  #    and a player with missing DOB across a 2-year layoff.
+  make_hist <- function(pkey, pname) {
+    tibble::tibble(
+      match_id = sprintf("%s_%02d", pkey, 1:15),
+      match_date = as.Date("2024-11-01") + (1:15),
+      tier = rep("major_tv", 15),
+      is_sets = rep(FALSE, 15),
+      p1_key = rep(pkey, 15), p1_name = rep(pname, 15),
+      p2_key = sprintf("opp_%s_%02d", pkey, 1:15), p2_name = sprintf("Opp %s %02d", pname, 1:15),
+      p1_score = rep(6L, 15), p2_score = rep(3L, 15),
+      p1_avg = rep(96.0, 15), p2_avg = rep(91.0, 15)
+    )
+  }
+  m_age <- dplyr::bind_rows(
+    make_hist("vet58", "Veteran 58"),
+    make_hist("prime28", "Prime 28"),
+    make_hist("nodob", "No DOB")
+  )
+  dob_df <- tibble::tibble(
+    player_key = c("vet58", "prime28"),
+    dob = c("1968-12-01", "1998-12-01")
+  )
+  as_of <- as.Date("2026-12-01")
+
+  kal_no_dob <- compute_kalman_3da(m_age, as_of_date = as_of)
+  kal_dob    <- compute_kalman_3da(m_age, as_of_date = as_of, player_dob = dob_df)
+
+  # Missing DOB and pre-peak player get exact 0 age delta (identical to no-DOB baseline)
+  expect_equal(
+    kal_dob$kalman_3da[kal_dob$player_key == "nodob"],
+    kal_no_dob$kalman_3da[kal_no_dob$player_key == "nodob"],
+    tolerance = 1e-12
+  )
+  expect_equal(
+    kal_dob$kalman_3da[kal_dob$player_key == "prime28"],
+    kal_no_dob$kalman_3da[kal_no_dob$player_key == "prime28"],
+    tolerance = 1e-12
+  )
+  # 58yo veteran aging from ~56 -> 58 over 2yr layoff receives additional concave age decline
+  v_kal_base <- kal_no_dob$kalman_3da[kal_no_dob$player_key == "vet58"]
+  v_kal_age  <- kal_dob$kalman_3da[kal_dob$player_key == "vet58"]
+  expect_lt(v_kal_age, v_kal_base - 1.2)
+  expect_gt(v_kal_age, v_kal_base - 1.8)
+
+  # Full estimate_player_ratings() integration + graceful 0 fallback
+  rat_dob <- estimate_player_ratings(m_age, as_of_date = as_of, include_elo = FALSE, player_dob = dob_df)
+  rat_nod <- estimate_player_ratings(m_age, as_of_date = as_of, include_elo = FALSE)
+  expect_true(all(c("age", "age_delta_3da") %in% names(rat_dob)))
+  expect_true(is.na(rat_dob$age[rat_dob$player_key == "nodob"]))
+  expect_equal(rat_dob$age_delta_3da[rat_dob$player_key == "nodob"], 0.0)
+  expect_equal(rat_dob$age_delta_3da[rat_dob$player_key == "prime28"], 0.0)
+  expect_lt(rat_dob$age_delta_3da[rat_dob$player_key == "vet58"], -1.2)
+  expect_equal(
+    rat_dob$avg_skill[rat_dob$player_key == "nodob"],
+    rat_nod$avg_skill[rat_nod$player_key == "nodob"],
+    tolerance = 1e-12
+  )
+  expect_lt(
+    rat_dob$avg_skill[rat_dob$player_key == "vet58"],
+    rat_nod$avg_skill[rat_nod$player_key == "vet58"] - 1.2
+  )
+})
