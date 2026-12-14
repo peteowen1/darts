@@ -96,7 +96,7 @@ export_itg_parquets <- function(ratings,
   write_one <- function(df, fname) {
     if (!is.null(df) && nrow(df) > 0L) {
       fp <- file.path(out_dir, fname)
-      arrow::write_parquet(sanitize_for_itg(df), fp)
+      arrow::write_parquet(sanitize_for_itg(df), fp, compression = "snappy")
       written <<- c(written, fp)
     }
   }
