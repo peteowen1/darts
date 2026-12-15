@@ -61,7 +61,12 @@ sanitize_for_itg <- function(df) {
 #'   `r1_props` is provided.
 #' @param leg_model Optional `"darts_leg_model"` object passed to
 #'   [enrich_r1_props_total_180s()].
-#' @return Invisibly, character vector of written file paths.
+#' @param model_180s Optional `"darts_180s_h3_model"` object from
+#'   [fit_180s_model_h3()]. When supplied, also writes `model_180s_v2.json` into
+#'   `out_dir`.
+#' @param player_180s_features Optional precomputed tibble from
+#'   [compute_player_180s_features()].
+#' @return Invisibly, character vector of written parquet file paths.
 #' @export
 export_itg_parquets <- function(ratings,
                                 wc_sim,
@@ -76,19 +81,23 @@ export_itg_parquets <- function(ratings,
                                 wc_winning_double = NULL,
                                 player_accuracy = NULL,
                                 match_pbp = NULL,
-                                leg_model = NULL) {
+                                leg_model = NULL,
+                                model_180s = NULL,
+                                player_180s_features = NULL) {
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
   written <- character()
 
   if (!is.null(r1_props) && nrow(r1_props) > 0L && !is.null(match_pbp) && nrow(match_pbp) > 0L) {
-    already_dp <- "total_180s_model_version" %in% names(r1_props) &&
-      all(r1_props$total_180s_model_version == "dp_nb_gh_v29", na.rm = TRUE)
-    if (!isTRUE(already_dp)) {
+    already_h3 <- "model_180s_version" %in% names(r1_props) &&
+      all(r1_props$model_180s_version == MODEL_180S_H3_VERSION, na.rm = TRUE)
+    if (!isTRUE(already_h3)) {
       r1_props <- enrich_r1_props_total_180s(
         r1_props = r1_props,
         ratings = ratings,
         match_pbp = match_pbp,
-        leg_model = leg_model
+        leg_model = leg_model,
+        model_180s = model_180s,
+        player_180s_features = player_180s_features
       )
     }
   }
@@ -113,6 +122,10 @@ export_itg_parquets <- function(ratings,
   write_one(player_checkouts, "player_checkouts.parquet")
   write_one(wc_winning_double, "wc2027_winning_double.parquet")
   write_one(player_accuracy, "player_accuracy.parquet")
+
+  if (!is.null(model_180s)) {
+    write_180s_model_json(model_180s, file.path(out_dir, "model_180s_v2.json"))
+  }
 
   cli::cli_alert_success("Exported {length(written)} ITG parquet file(s) to {.path {out_dir}}.")
   invisible(written)
