@@ -1166,6 +1166,9 @@ estimate_player_ratings <- function(matches,
     pbp_dt[, days_ago := pmax(0, as.numeric(as_of_date - match_date))]
     pbp_dt[, time_w := 0.50 * 0.5^(days_ago / (0.20 * half_life_days)) +
              0.50 * 0.5^(days_ago / (1.00 * half_life_days))]
+    # Finishing CVA is a persistent trait (r = 0.692) with sparse per-match attempts;
+    # use a slower 300d half-life instead of the 30d/150d scoring-form kernel
+    pbp_dt[, time_w_co := 0.5^(days_ago / 300.0)]
 
     pbp_sum <- pbp_dt[, .(
       pbp_matches = .N,
@@ -1176,9 +1179,9 @@ estimate_player_ratings <- function(matches,
       w_180 = sum(time_w * n_180, na.rm = TRUE),
       w_140p = sum(time_w * n_140_plus, na.rm = TRUE),
       w_100p = sum(time_w * n_100_plus, na.rm = TRUE),
-      w_co_att = sum(time_w * co_attempts, na.rm = TRUE),
-      w_co_hits = sum(time_w * co_hits, na.rm = TRUE),
-      w_exp_co = sum(time_w * exp_co_hits, na.rm = TRUE),
+      w_co_att = sum(time_w_co * co_attempts, na.rm = TRUE),
+      w_co_hits = sum(time_w_co * co_hits, na.rm = TRUE),
+      w_exp_co = sum(time_w_co * exp_co_hits, na.rm = TRUE),
       w_legs_started = if ("legs_started" %in% names(.SD)) sum(time_w * legs_started, na.rm = TRUE) else 0,
       w_holds = if ("holds" %in% names(.SD)) sum(time_w * holds, na.rm = TRUE) else 0,
       w_legs_rec = if ("legs_received" %in% names(.SD)) sum(time_w * legs_received, na.rm = TRUE) else 0,
