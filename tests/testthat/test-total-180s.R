@@ -110,13 +110,151 @@ test_that("compute_pbp_180_rates_2h, enrich_r1_props_total_180s, and export_itg_
   )
   prp_out <- arrow::read_parquet(file.path(tmp, "wc2027_r1_props.parquet"))
   expect_equal(prp_out$total_180s_model_version, "dp_nb_gh_v29")
+  expect_equal(prp_out$model_180s_version, "h3_evidence_gated_t19_f9_opp_tempo")
+  expect_equal(prp_out$engine, "h3_evidence_gated_t19_f9_opp_tempo")
   req_cols <- c(
-    "exp_180_total", "p1_180_rate_per_leg", "p2_180_rate_per_leg",
-    "p1_pbp_wl_f", "p2_pbp_wl_f", "total_180s_model_version",
+    "exp_180_total", "r_tot_180", "p1_180_rate_per_leg", "p2_180_rate_per_leg",
+    "p1_pbp_wl_f", "p2_pbp_wl_f", "p1_pbp_wl_h3", "p2_pbp_wl_h3",
+    "total_180s_model_version", "model_180s_version", "engine",
+    "p_most_180_1", "p_most_180_tie", "p_most_180_2",
     "p_tot_180_o35", "p_tot_180_o45", "p_tot_180_o55", "p_tot_180_o65",
     "p_tot_180_o75", "p_tot_180_o85", "p_tot_180_o95", "p_tot_180_o105", "p_tot_180_o115"
   )
   expect_true(all(req_cols %in% names(prp_out)))
   p_vec <- as.numeric(prp_out[1, paste0("p_tot_180_o", c(35, 45, 55, 65, 75, 85, 95, 105, 115))])
   expect_true(all(diff(p_vec) <= 1e-12))
+  expect_equal(prp_out$p_most_180_1[1] + prp_out$p_most_180_tie[1] + prp_out$p_most_180_2[1], 1.0, tolerance = 1e-12)
+})
+
+test_that("predict_180s_h3_matchup satisfies exact symmetry, valid simplex, monotonicity, and zero NaNs on unseen players", {
+  p_a <- list(
+    avg_skill = 101.5, vol_sd_3da = 5.4,
+    wl_60 = 120, w180_60 = 46, wl_120 = 210, w180_120 = 78,
+    wl_240 = 340, w180_240 = 122, wl_365 = 420, w180_365 = 150,
+    wl_stg = 80, w180_stg = 30, wl_flr = 340, w180_flr = 120,
+    wsv_365 = 1200, w140_365 = 240, w17x_365 = 28, wt19_365 = 92,
+    f9_avg = 109.2, scoring_sd = 37.5, cva_eb_365 = 0.025, darts_won_avg = 14.3
+  )
+  p_b <- list(
+    avg_skill = 92.8, vol_sd_3da = 6.3,
+    wl_60 = 80, w180_60 = 18, wl_120 = 150, w180_120 = 35,
+    wl_240 = 240, w180_240 = 56, wl_365 = 300, w180_365 = 70,
+    wl_stg = 25, w180_stg = 6, wl_flr = 275, w180_flr = 64,
+    wsv_365 = 850, w140_365 = 140, w17x_365 = 10, wt19_365 = 78,
+    f9_avg = 97.4, scoring_sd = 34.1, cva_eb_365 = -0.012, darts_won_avg = 15.8
+  )
+
+  # Exact symmetry in both leg-play and set-play
+  for (is_s in c(FALSE, TRUE)) {
+    ft <- if (is_s) 3L else 6L
+    ab <- predict_180s_h3_matchup(p_a, p_b, eta_skill = 0.65, first_to = ft, is_sets = is_s, is_stage = 1L)
+    ba <- predict_180s_h3_matchup(p_b, p_a, eta_skill = -0.65, first_to = ft, is_sets = is_s, is_stage = 1L)
+
+    expect_equal(ab$exp_180_total, ba$exp_180_total, tolerance = 1e-12)
+    expect_equal(ab$exp_180_p1, ba$exp_180_p2, tolerance = 1e-12)
+    expect_equal(ab$exp_180_p2, ba$exp_180_p1, tolerance = 1e-12)
+    expect_equal(ab$r_tot, ba$r_tot, tolerance = 1e-12)
+    expect_equal(ab$p_over, ba$p_over, tolerance = 1e-12)
+
+    expect_equal(ab$p_most_180_1, ba$p_most_180_2, tolerance = 1e-12)
+    expect_equal(ab$p_most_180_2, ba$p_most_180_1, tolerance = 1e-12)
+    expect_equal(ab$p_most_180_tie, ba$p_most_180_tie, tolerance = 1e-12)
+
+    # Strict simplex and monotonic O/U tail probabilities
+    expect_equal(ab$p_most_180_1 + ab$p_most_180_tie + ab$p_most_180_2, 1.0, tolerance = 1e-12)
+    expect_true(all(c(ab$p_most_180_1, ab$p_most_180_tie, ab$p_most_180_2) > 0))
+    expect_true(all(c(ab$p_most_180_1, ab$p_most_180_tie, ab$p_most_180_2) < 1))
+    expect_true(all(diff(ab$p_over) <= 1e-12))
+    expect_true(all(ab$p_over > 0 & ab$p_over < 1))
+  }
+
+  # Double-In reduces expected total 180s
+  p_501 <- predict_180s_h3_matchup(p_a, p_b, first_to = 3L, is_sets = TRUE, double_in = FALSE)
+  p_dido <- predict_180s_h3_matchup(p_a, p_b, first_to = 3L, is_sets = TRUE, double_in = TRUE)
+  expect_lt(p_dido$exp_180_total, p_501$exp_180_total)
+  expect_equal(p_dido$format, "WGP_DIDO")
+
+  # Edge / unseen players (NULL, empty list, NaN/Inf fields): zero NaNs and valid outputs
+  unseen_a <- list(avg_skill = NA_real_, wsv_365 = 0, t19_share = NaN, f9_avg = Inf)
+  unseen_b <- list()
+  eu <- predict_180s_h3_matchup(unseen_a, unseen_b, first_to = 3L, is_sets = TRUE)
+  expect_true(is.finite(eu$exp_180_total) && eu$exp_180_total > 0)
+  expect_true(is.finite(eu$r_tot) && eu$r_tot >= 0.5)
+  expect_true(all(is.finite(eu$p_over)) && all(diff(eu$p_over) <= 1e-12))
+  expect_equal(eu$p_most_180_1 + eu$p_most_180_tie + eu$p_most_180_2, 1.0, tolerance = 1e-12)
+  expect_equal(eu$p_most_180_1, eu$p_most_180_2, tolerance = 1e-12)
+
+  # compute_player_180s_features on empty PBP + unseen players yields zero NaNs
+  rat_edge <- tibble::tibble(player_key = c("unseen1", "unseen2"), avg_skill = c(83.0, NA_real_), vol_sd_3da = c(5.8, NA_real_))
+  pf_empty <- compute_player_180s_features(tibble::tibble(), ratings = rat_edge)
+  expect_equal(nrow(pf_empty), 2L)
+  for (cn in setdiff(names(pf_empty), "player_key")) {
+    expect_true(all(is.finite(pf_empty[[cn]])), info = paste("non-finite in", cn))
+  }
+
+  # JSON serialization roundtrip
+  jf <- tempfile(fileext = ".json")
+  on.exit(unlink(jf), add = TRUE)
+  write_180s_model_json(MODEL_180S_H3_DEFAULTS, jf)
+  js <- jsonlite::fromJSON(jf)
+  expect_equal(js$model_version, "h3_evidence_gated_t19_f9_opp_tempo")
+  expect_equal(js$engine$k_disp_legs, 45)
+  expect_equal(js$engine$r_tot_mult, 2.5)
+  expect_equal(length(js$residual$features), 10L)
+})
+
+test_that("compute_match_pbp_metrics tracks T19 cover-shot counts accurately", {
+  v_syn <- tibble::tibble(
+    match_id = rep("m1", 6L),
+    player_key = rep("p1", 6L),
+    player_name = rep("Player 1", 6L),
+    turn_index = c(1L, 2L, 3L, 4L, 5L, 6L),
+    score_before = c(501L, 324L, 190L, 175L, 180L, 100L),
+    turn_score = c(177L, 134L, 95L, 180L, 140L, 100L),
+    darts_in_visit = rep(3L, 6L),
+    is_180 = c(FALSE, FALSE, FALSE, TRUE, FALSE, FALSE),
+    is_140_plus = c(TRUE, FALSE, FALSE, TRUE, TRUE, FALSE),
+    is_100_plus = c(TRUE, TRUE, FALSE, TRUE, TRUE, TRUE),
+    is_checkout_attempt = c(FALSE, FALSE, FALSE, FALSE, FALSE, TRUE),
+    is_checkout = c(FALSE, FALSE, FALSE, FALSE, FALSE, TRUE),
+    checkout_darts = c(NA_integer_, NA_integer_, NA_integer_, NA_integer_, NA_integer_, 2L)
+  )
+  m <- compute_match_pbp_metrics(v_syn, checkout_curve = default_checkout_curve())
+  expect_equal(m$n_scoring_visits, 5L)
+  expect_equal(m$n_17x_t19, 1L)
+  expect_equal(m$n_t19, 3L)
+  expect_equal(m$t19_share, 3 / 5, tolerance = 1e-12)
+  expect_equal(m$t19_17x_share, 1 / 5, tolerance = 1e-12)
+})
+
+test_that("fit_180s_model_h3 and predict_180s_h3_batch match locked autoresearch OOS parity", {
+  cache_fp <- file.path(testthat::test_path("..", ".."), "data-raw", "cache", "autoresearch_180s_features_v1.rds")
+  testthat::skip_if_not(file.exists(cache_fp), "autoresearch_180s_features_v1.rds cache not available")
+
+  dt <- data.table::as.data.table(readRDS(cache_fp))
+  tr <- dt[match_date < as.Date("2025-01-01")]
+  te <- dt[match_date >= as.Date("2025-01-01") & match_date <= as.Date("2026-12-31")]
+
+  mod <- fit_180s_model_h3(tr)
+  pred <- predict_180s_h3_batch(mod, te)
+
+  expect_equal(nrow(pred), nrow(te))
+  expect_equal(mod$b0, 0.45)
+  expect_equal(mod$eta_scale, 0.80)
+  expect_equal(mod$k_disp_legs, 45.0)
+  expect_equal(mod$sd_form_mult, 0.60)
+  expect_equal(mod$r_tot_mult, 2.50)
+
+  ll_tot <- -mean(stats::dnbinom(as.integer(te$tot_180), size = pred$r_tot, mu = pred$exp_tot_180, log = TRUE))
+  p_act <- data.table::fifelse(
+    te$most_180_outcome == "p1", pred$p_most_1,
+    data.table::fifelse(te$most_180_outcome == "tie", pred$p_most_tie, pred$p_most_2)
+  )
+  ll_most <- -mean(log(pmin(1 - 1e-6, pmax(1e-6, p_act))))
+  ll_joint <- 0.5 * (ll_tot + ll_most)
+
+  expect_equal(ll_tot, 2.038265, tolerance = 1e-4)
+  expect_equal(ll_most, 0.997306, tolerance = 1e-4)
+  expect_equal(ll_joint, 1.517786, tolerance = 1e-4)
+  expect_true(all(abs(pred$p_most_1 + pred$p_most_tie + pred$p_most_2 - 1.0) < 1e-12))
 })

@@ -167,6 +167,8 @@ compute_match_pbp_metrics <- function(visits, legs = NULL, checkout_curve = NULL
   m_f9 <- !is.na(ti) & ti <= 3L & ts_ok
   m_sc <- sb_ok & sb > 170L & ts_ok
   m_gt170 <- sb_ok & sb > 170L
+  m_17x_t19 <- m_sc & (ts %in% c(177, 174, 171))
+  m_t19 <- m_sc & (ts %in% c(177, 174, 171, 137, 134, 133, 131, 95, 57))
   m_le40 <- co_att_t & sb_ok & sb <= 40L
   m_41_100 <- co_att_t & sb_ok & sb >= 41L & sb <= 100L
   m_ton <- co_att_t & sb_ok & sb > 100L
@@ -183,6 +185,8 @@ compute_match_pbp_metrics <- function(visits, legs = NULL, checkout_curve = NULL
     is_180_sc = as.integer(!is.na(f_180) & f_180 & m_gt170),
     is_140_sc = as.integer(!is.na(f_140) & f_140 & m_gt170),
     is_100_sc = as.integer(!is.na(f_100) & f_100 & m_gt170),
+    is_17x_t19 = as.integer(m_17x_t19),
+    is_t19 = as.integer(m_t19),
     co_att = as.integer(co_att_t),
     co_hit = as.integer(co_hit_t & co_att_t),
     exp_co = exp_co,
@@ -209,6 +213,8 @@ compute_match_pbp_metrics <- function(visits, legs = NULL, checkout_curve = NULL
     n_180 = sum(is_180_sc),
     n_140_plus = sum(is_140_sc),
     n_100_plus = sum(is_100_sc),
+    n_17x_t19 = sum(is_17x_t19),
+    n_t19 = sum(is_t19),
     co_attempts = sum(co_att),
     co_hits = sum(co_hit),
     exp_co_hits = sum(exp_co),
@@ -246,10 +252,12 @@ compute_match_pbp_metrics <- function(visits, legs = NULL, checkout_curve = NULL
     co_pct_le40 = data.table::fifelse(co_att_le40 > 0L, co_hit_le40 / co_att_le40, NA_real_),
     co_pct_41_100 = data.table::fifelse(co_att_41_100 > 0L, co_hit_41_100 / co_att_41_100, NA_real_),
     co_pct_ton_plus = data.table::fifelse(co_att_ton > 0L, co_hit_ton / co_att_ton, NA_real_),
-    avg_co_darts = data.table::fifelse(n_co_darts > 0L, sum_co_darts / n_co_darts, NA_real_)
+    avg_co_darts = data.table::fifelse(n_co_darts > 0L, sum_co_darts / n_co_darts, NA_real_),
+    t19_share = data.table::fifelse(n_scoring_visits > 0L, n_t19 / n_scoring_visits, NA_real_),
+    t19_17x_share = data.table::fifelse(n_scoring_visits > 0L, n_17x_t19 / n_scoring_visits, NA_real_)
   )]
 
-  # Preserve exact legacy column order
+  # Preserve exact legacy column order, appending T19 cover-shot metrics at end
   data.table::setcolorder(v_sum, c(
     "match_id", "player_key", "player_name", "n_visits",
     "n_first9", "sum_first9", "n_scoring_visits", "sum_scoring", "scoring_sd",
@@ -259,7 +267,8 @@ compute_match_pbp_metrics <- function(visits, legs = NULL, checkout_curve = NULL
     "sum_co_darts", "n_co_darts", "total_points", "total_darts",
     "first9_avg", "scoring_avg", "pbp_3da",
     "rate_180", "rate_140_plus", "rate_100_plus",
-    "co_pct", "cva", "cva_per_attempt", "co_pct_le40", "co_pct_41_100", "co_pct_ton_plus", "avg_co_darts"
+    "co_pct", "cva", "cva_per_attempt", "co_pct_le40", "co_pct_41_100", "co_pct_ton_plus", "avg_co_darts",
+    "n_17x_t19", "n_t19", "t19_share", "t19_17x_share"
   ))
 
   if (!is.null(legs) && nrow(legs) > 0L) {

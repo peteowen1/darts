@@ -66,5 +66,15 @@ utils::globalVariables(c(
   "pre_avg_skill", "prior_180_per_leg", "rate_180_per_leg", "scoring_offset",
   "stage_split_eb", "wf",
   ".base_prior_3da", ".days_since_last", ".eff_days_ago", ".eff_pro_matches", ".inact_decay",
-  "age", "age_delta_3da", "d", "idx", "pro_trust"
+  "age", "age_delta_3da", "d", "idx", "pro_trust",
+  ".w180_h3", ".wh_stg", "actual_legs", "avg_darts_won", "avg_for_h3", "cva_eb_365",
+  "d3da", "darts_won_avg", "dcva", "ddw", "df9", "dssd", "ev_weight_180",
+  "f9_avg", "first_to", "is_17x_t19", "is_stage_row", "is_t19", "k1", "k2",
+  "n180_1", "n180_2", "n_17x_t19", "n_t19", "p1_avg_skill", "p1_vol_sd",
+  "p2_avg_skill", "p2_vol_sd", "pbp_wl_h3", "prior_180_per_leg_h3",
+  "rate_140_plus_365", "rate_180_base_h3", "s3da", "scva", "sdw", "sf9",
+  "sssd", "stg_180_diff_eb", "t19_17x_share", "t19_share", "vol_sd_h3",
+  "w140_365", "w17x_365", "w180_120", "w180_240", "w180_365", "w180_60",
+  "w180_flr", "w180_stg", "wl_120", "wl_240", "wl_365", "wl_60", "wl_flr",
+  "wl_stg", "wsv_365", "wt19_365"
 ))

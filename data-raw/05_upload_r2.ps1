@@ -1,4 +1,4 @@
-﻿# 05_upload_r2.ps1 — Upload darts ITG parquets to Cloudflare R2 (inthegame-data/darts/*)
+﻿# 05_upload_r2.ps1 - Upload darts ITG parquets and model JSONs to Cloudflare R2 (inthegame-data/darts/*)
 $ErrorActionPreference = "Stop"
 if (-not $env:CLOUDFLARE_ACCOUNT_ID) {
     $env:CLOUDFLARE_ACCOUNT_ID = "293a12bb23f882f48029d3fe35c6ec5a"
@@ -16,6 +16,18 @@ foreach ($f in $files) {
     wrangler r2 object put $key --file="$($f.FullName)" --content-type="application/vnd.apache.parquet" --cache-control="public, max-age=300" --remote
     if ($LASTEXITCODE -ne 0) {
         throw "wrangler r2 object put failed for $key (exit code $LASTEXITCODE)"
+    }
+}
+$jsonFiles = Get-ChildItem -Path $srcDir -Filter "*.json"
+if ($jsonFiles.Count -gt 0) {
+    Write-Host "Uploading $($jsonFiles.Count) model JSON file(s) to R2 bucket inthegame-data/darts/..."
+    foreach ($jf in $jsonFiles) {
+        $key = "inthegame-data/darts/$($jf.Name)"
+        Write-Host "  -> $key ($([math]::Round($jf.Length / 1KB, 1)) KB)"
+        wrangler r2 object put $key --file="$($jf.FullName)" --content-type="application/json" --cache-control="public, max-age=300" --remote
+        if ($LASTEXITCODE -ne 0) {
+            throw "wrangler r2 object put failed for $key (exit code $LASTEXITCODE)"
+        }
     }
 }
 $cacheDir = Join-Path $repoRoot "data-raw\cache"

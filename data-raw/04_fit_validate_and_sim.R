@@ -429,41 +429,37 @@ if (length(missing_vk) > 0L) {
   vm$profiles <- bind_rows(vm$profiles, extra_vp)
 }
 
-pbp_rates_2h <- compute_pbp_180_rates_2h(match_pbp, ratings = ratings, as_of_date = as_of_now + 1L)
+cli_h1("7b. Fitting Wave 2 H3 180s model (h2_disp_k_b0_and_form_calib + h3_evidence_gated_t19_f9_opp_tempo)")
+t_180 <- Sys.time()
+h3_train_df <- build_180s_h3_training_data(all_matches, match_pbp)
+model_180s_h3 <- fit_180s_model_h3(h3_train_df)
+saveRDS(model_180s_h3, file.path(out_dir, "model_180s_h3.rds"))
+write_180s_model_json(model_180s_h3, file.path(itg_dir, "model_180s_v2.json"))
+cli_alert_success(
+  "Fitted Wave 2 H3 180s model on n={model_180s_h3$n_train} PBP matches in {round(as.numeric(difftime(Sys.time(), t_180, units='secs')), 1)}s (b0={model_180s_h3$b0}, eta_scale={model_180s_h3$eta_scale}, k_disp_legs={model_180s_h3$k_disp_legs}, sd_form_mult={model_180s_h3$sd_form_mult}, r_tot_mult={model_180s_h3$r_tot_mult}, prior_legs={model_180s_h3$prior_legs}, l2={model_180s_h3$best_l2})"
+)
+
+p180_feats <- compute_player_180s_features(
+  match_pbp = match_pbp,
+  ratings = ratings,
+  as_of_date = as_of_now + 1L,
+  model = model_180s_h3
+)
 
 r1_props <- bind_rows(lapply(seq_len(64L), function(m) {
   row <- wc_sim$r1_matchups[m, ]
   sv <- sim_match_visits(row$p1_name, row$p2_name, vm, first_to_sets = 3L, first_to_legs = 3L,
                          tiebreak_deciding_set = FALSE, n_sims = 1500L, seed = 2027L + m)
   top_sc <- sv$scorelines[1, ]
-  # v7.1 Coupled NB-GH Most-180s using 2-horizon (60d/240d) DartConnect PBP rates
-  # with OOS-calibrated set-play default wc_sets_mult = 0.72 (k=30, sd_sets_mult=0.60).
-  r1_2h <- pbp_rates_2h$rate_180_per_leg[pbp_rates_2h$player_key == row$p1_key][1]
-  r2_2h <- pbp_rates_2h$rate_180_per_leg[pbp_rates_2h$player_key == row$p2_key][1]
-  el_v <- max(1.0, sv$summary$exp_legs[1])
-  r1_l <- if (is.finite(r1_2h)) max(0.02, r1_2h) else max(0.02, sv$summary$exp_180_p1[1] / el_v)
-  r2_l <- if (is.finite(r2_2h)) max(0.02, r2_2h) else max(0.02, sv$summary$exp_180_p2[1] / el_v)
-  eta_m <- stats::qlogis(pmin(0.999, pmax(0.001, row$p1_win_exact))) * 0.25
-  c180 <- predict_most_180s_coupled(
-    rate1_per_leg = r1_l, rate2_per_leg = r2_l,
-    eta_skill = eta_m, b0 = leg_model_final$b0,
-    first_to = 3L, is_sets = TRUE, double_in = FALSE,
-    wc_sets_mult = 0.72,
-    match_form_sd = leg_model_final$match_form_sd_sets %||% 0.35
-  )
   sv$summary |>
     mutate(
       r1_match = m, p1_key = row$p1_key, p2_key = row$p2_key,
       top_scoreline = top_sc$scoreline, top_scoreline_prob = round(top_sc$prob, 4),
-      p_most_180_1_v6 = p_most_180_1, p_most_180_2_v6 = p_most_180_2, p_most_180_tie_v6 = p_most_180_tie,
-      p_most_180_1 = unname(c180["p_most_180_1"]),
-      p_most_180_2 = unname(c180["p_most_180_2"]),
-      p_most_180_tie = unname(c180["p_most_180_tie"]),
       .before = 1
     )
 }))
 
-# Enrich R1 props with OOS-calibrated Exact DP Leg-Distribution NB-GH Total 180s (dp_nb_gh_v29)
+# Enrich R1 props with Wave 2 H3 Total 180s O/U + 3-Way Most 180s champion
 r1_props <- enrich_r1_props_total_180s(
   r1_props = r1_props,
   ratings = ratings,
@@ -472,7 +468,10 @@ r1_props <- enrich_r1_props_total_180s(
   as_of_date = as_of_now + 1L,
   first_to_sets = 3L,
   first_to_legs = 3L,
-  double_in = FALSE
+  double_in = FALSE,
+  model_180s = model_180s_h3,
+  player_180s_features = p180_feats,
+  is_stage = 1L
 )
 
 pairwise_64 <- wc_pairwise_matrix(draw, ratings, model = leg_model_final, max_players = 64L)
@@ -534,7 +533,21 @@ ratings_web <- enrich_ratings_dna(
   n_comps = 3L,
   min_matches_comps = 15L,
   min_setups = 50L
-)
+) |>
+  left_join(p180_feats, by = "player_key") |>
+  mutate(
+    t19_share = coalesce(t19_share, 0.08),
+    t19_17x_share = coalesce(t19_17x_share, 0.015),
+    rate_140_plus_365 = coalesce(rate_140_plus_365, 0.16),
+    f9_avg = coalesce(f9_avg, 96.0),
+    scoring_sd = coalesce(scoring_sd, 35.0),
+    cva_eb_365 = coalesce(cva_eb_365, 0.0),
+    darts_won_avg = coalesce(darts_won_avg, 15.5),
+    stg_180_diff_eb = coalesce(stg_180_diff_eb, 0.0),
+    ev_weight_180 = coalesce(ev_weight_180, 0.0),
+    pbp_wl_f = coalesce(pbp_wl_f, 0.0),
+    pbp_wl_h3 = coalesce(pbp_wl_h3, 0.0)
+  )
 matches_web <- all_matches |>
   filter(year >= 2025L, tier != "regional" | p1_key %in% draw$player_key | p2_key %in% draw$player_key)
 
@@ -553,7 +566,9 @@ written_files <- export_itg_parquets(
   player_checkouts = player_checkouts_web,
   wc_winning_double = wc_winning_double_web,
   match_pbp = match_pbp,
-  leg_model = leg_model_final
+  leg_model = leg_model_final,
+  model_180s = model_180s_h3,
+  player_180s_features = p180_feats
 )
 
 # 10. Mandatory post-export binary audit (zero int64, zero Inf, zero NaN across every exported parquet!)
