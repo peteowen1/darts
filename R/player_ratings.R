@@ -1140,7 +1140,7 @@ estimate_player_ratings <- function(matches,
     dplyr::left_join(stage_split_tbl |> dplyr::select(player_key, stage_split_eb), by = "player_key") |>
     dplyr::mutate(
       stage_split_eb = dplyr::coalesce(stage_split_eb, 0.0),
-      avg_skill = avg_skill + 0.55 * stage_split_eb
+      avg_skill = avg_skill + 0.80 * stage_split_eb
     )
   if (!is.null(elo_tbl)) {
     ratings <- ratings |>
