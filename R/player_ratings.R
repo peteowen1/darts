@@ -64,7 +64,7 @@ compute_darts_bt <- function(matches,
   i2 <- match(df$p2_key, players)
 
   tier_w_lut <- c(
-    major_tv = 2.0, euro_tour = 1.4, players_championship = 1.0,
+    major_tv = 2.8, euro_tour = 1.8, players_championship = 1.0,
     qualifier = 0.65, challenge_tour = 0.50, development_tour = 0.45,
     womens_series = 0.45, regional = 0.45, other = 0.45
   )
@@ -85,7 +85,7 @@ compute_darts_bt <- function(matches,
 
   y_win <- as.numeric(df$p1_score > df$p2_score)
   y_shr <- as.numeric(df$p1_score) / tot_u
-  y <- 0.45 * y_win + 0.55 * y_shr
+  y <- 0.25 * y_win + 0.75 * y_shr
 
   # Conservative player-level tour-tier prior mean mu0 with inactivity decay
   # toward replacement_bt so retired stars do not floor at peak tier prior forever
@@ -876,7 +876,7 @@ estimate_player_ratings <- function(matches,
                                     leg_model = NULL,
                                     include_elo = TRUE,
                                     use_kalman = TRUE,
-                                    kalman_weight = 0.50,
+                                    kalman_weight = 0.35,
                                     inact_grace_days = 60,
                                     inact_tau_days = 540,
                                     player_dob = NULL,
@@ -963,8 +963,8 @@ estimate_player_ratings <- function(matches,
     opp_in_core = opp_key %in% pro_core_keys,
     valid_avg = !is.na(avg) & avg >= 40 & avg <= 135
   )]
-  dt[, time_w := 0.50 * 0.5^(days_ago / (0.20 * half_life_days)) +
-       0.50 * 0.5^(days_ago / (1.00 * half_life_days))]
+  dt[, time_w := 0.35 * 0.5^(days_ago / (0.27 * half_life_days)) +
+       0.65 * 0.5^(days_ago / (1.33 * half_life_days))]
   dt[, eff_w := time_w * approx_legs * s_w]
 
   # Pre-mask columns for pure C GForce aggregation (eliminates per-player R loops & table() calls)
@@ -1138,7 +1138,10 @@ estimate_player_ratings <- function(matches,
   ratings <- tibble::as_tibble(avg_summary) |>
     dplyr::left_join(bt_tbl |> dplyr::select(player_key, bt_theta), by = "player_key") |>
     dplyr::left_join(stage_split_tbl |> dplyr::select(player_key, stage_split_eb), by = "player_key") |>
-    dplyr::mutate(stage_split_eb = dplyr::coalesce(stage_split_eb, 0.0))
+    dplyr::mutate(
+      stage_split_eb = dplyr::coalesce(stage_split_eb, 0.0),
+      avg_skill = avg_skill + 0.80 * stage_split_eb
+    )
   if (!is.null(elo_tbl)) {
     ratings <- ratings |>
       dplyr::left_join(elo_tbl |> dplyr::select(player_key, elo, elo_matches, last_match_date), by = "player_key")
@@ -1163,6 +1166,9 @@ estimate_player_ratings <- function(matches,
     pbp_dt[, days_ago := pmax(0, as.numeric(as_of_date - match_date))]
     pbp_dt[, time_w := 0.50 * 0.5^(days_ago / (0.20 * half_life_days)) +
              0.50 * 0.5^(days_ago / (1.00 * half_life_days))]
+    # Finishing CVA is a persistent trait (r = 0.692) with sparse per-match attempts;
+    # use a slower 300d half-life instead of the 30d/150d scoring-form kernel
+    pbp_dt[, time_w_co := 0.5^(days_ago / 300.0)]
 
     pbp_sum <- pbp_dt[, .(
       pbp_matches = .N,
@@ -1173,9 +1179,9 @@ estimate_player_ratings <- function(matches,
       w_180 = sum(time_w * n_180, na.rm = TRUE),
       w_140p = sum(time_w * n_140_plus, na.rm = TRUE),
       w_100p = sum(time_w * n_100_plus, na.rm = TRUE),
-      w_co_att = sum(time_w * co_attempts, na.rm = TRUE),
-      w_co_hits = sum(time_w * co_hits, na.rm = TRUE),
-      w_exp_co = sum(time_w * exp_co_hits, na.rm = TRUE),
+      w_co_att = sum(time_w_co * co_attempts, na.rm = TRUE),
+      w_co_hits = sum(time_w_co * co_hits, na.rm = TRUE),
+      w_exp_co = sum(time_w_co * exp_co_hits, na.rm = TRUE),
       w_legs_started = if ("legs_started" %in% names(.SD)) sum(time_w * legs_started, na.rm = TRUE) else 0,
       w_holds = if ("holds" %in% names(.SD)) sum(time_w * holds, na.rm = TRUE) else 0,
       w_legs_rec = if ("legs_received" %in% names(.SD)) sum(time_w * legs_received, na.rm = TRUE) else 0,
