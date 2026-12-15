@@ -18,7 +18,8 @@
 #     * Secondary: brier, delta_ll_vs_market (Close & Open), paired bootstrap
 #       p-value vs locked baseline_v0 (2,000 resamples, fixed seed)
 #     * Acceptance gate: gate_pass = TRUE iff delta_ll_vs_baseline < 0 AND
-#       bootstrap_p_value < 0.05 AND leakage_pass == TRUE
+#       bootstrap_p_value < 0.05 AND log_loss < best_kept_ll - 1e-9 AND
+#       leakage_pass == TRUE
 #
 # Usage:
 #   Rscript scripts/autoresearch/eval_oos.R
@@ -468,6 +469,26 @@ paired_boot_p <- function(diff_v, n_boot = BOOT_REPS, seed = BOOT_SEED) {
   (sum(boot_means >= 0) + 1.0) / (n_boot + 1.0)
 }
 
+get_best_kept_ll <- function(tsv_file, fallback_ll) {
+  best_ll <- if (is.finite(fallback_ll)) as.numeric(fallback_ll) else Inf
+  if (!file.exists(tsv_file)) return(best_ll)
+  fsize <- file.info(tsv_file)$size
+  if (is.na(fsize) || fsize <= 0) return(best_ll)
+  dt_prev <- tryCatch(
+    utils::read.delim(tsv_file, sep = "\t", stringsAsFactors = FALSE,
+                      quote = "", comment.char = "", check.names = FALSE),
+    error = function(e) NULL
+  )
+  if (is.null(dt_prev) || !nrow(dt_prev) || !all(c("status", "log_loss") %in% names(dt_prev))) {
+    return(best_ll)
+  }
+  st <- toupper(trimws(as.character(dt_prev$status)))
+  ll <- suppressWarnings(as.numeric(dt_prev$log_loss))
+  kept <- ll[st %in% c("BASELINE", "KEEP") & is.finite(ll)]
+  if (length(kept) > 0L) best_ll <- min(best_ll, min(kept))
+  best_ll
+}
+
 oos_n          <- nrow(te)
 log_loss       <- mean(te$ll_model)
 brier          <- mean(te$brier_mod)
@@ -503,9 +524,16 @@ baseline_log_loss    <- mean(cmp$ll_baseline)
 delta_ll_vs_baseline <- log_loss - baseline_log_loss
 bootstrap_p_value    <- paired_boot_p(cmp$ll_model - cmp$ll_baseline)
 
+best_kept_ll         <- get_best_kept_ll(tsv_path, baseline_log_loss)
+delta_ll_vs_champion <- log_loss - best_kept_ll
+if (abs(delta_ll_vs_champion) < 1e-12) delta_ll_vs_champion <- 0.0
+beats_champion       <- is.finite(log_loss) && is.finite(best_kept_ll) &&
+  (round(log_loss, 6L) < round(best_kept_ll, 6L) - 1e-9)
+
 gate_pass <- isTRUE(leakage_pass) &&
   is.finite(delta_ll_vs_baseline) && (delta_ll_vs_baseline < 0) &&
-  is.finite(bootstrap_p_value) && (bootstrap_p_value < 0.05)
+  is.finite(bootstrap_p_value) && (bootstrap_p_value < 0.05) &&
+  beats_champion
 
 is_baseline_run <- isTRUE(init_baseline) || (!is.null(log_hypothesis) && identical(log_hypothesis, "baseline_v0"))
 status_str <- if (is_baseline_run) "BASELINE" else if (gate_pass) "KEEP" else "DISCARD"
@@ -514,8 +542,8 @@ runtime_sec <- round(proc.time()[[3]] - t_start_all, 2)
 ts_utc      <- format(as.POSIXct(Sys.time(), tz = "UTC"), "%Y-%m-%dT%H:%M:%SZ")
 holdout_lbl <- sprintf("%s..%s", as.character(min(te$match_date)), as.character(max(te$match_date)))
 notes_str   <- sprintf(
-  "es=%.2f msd_l=%.2f msd_s=%.2f | brier_mkt=%.5f | wc_dll=%+.5f et_dll=%+.5f open_dll=%+.5f",
-  es_opt, msd_l, msd_s, mkt_brier, wc_dll, et_dll, op_dll
+  "es=%.2f msd_l=%.2f msd_s=%.2f | brier_mkt=%.5f | wc_dll=%+.5f et_dll=%+.5f open_dll=%+.5f | champ=%.6f dChamp=%+.6f",
+  es_opt, msd_l, msd_s, mkt_brier, wc_dll, et_dll, op_dll, best_kept_ll, delta_ll_vs_champion
 )
 
 res_obj <- list(
@@ -534,6 +562,8 @@ res_obj <- list(
   delta_ll_vs_market   = round(delta_ll_mkt, 6),
   baseline_log_loss    = round(baseline_log_loss, 6),
   delta_ll_vs_baseline = round(delta_ll_vs_baseline, 6),
+  best_kept_ll         = round(best_kept_ll, 6),
+  delta_ll_vs_champion = round(delta_ll_vs_champion, 6),
   bootstrap_p_value    = round(bootstrap_p_value, 6),
   market_p_value       = round(market_p_value, 6),
   oos_n                = as.integer(oos_n),
@@ -590,7 +620,7 @@ say("------------------------------------------------------------------------")
 say("DARTS LOCKED OOS (%s, n=%d Betfair Closing MATCH_ODDS)", holdout_lbl, oos_n)
 say("  Model LL      : %.6f  (Brier: %.6f)", log_loss, brier)
 say("  Market Close  : %.6f  (dLL vs mkt: %+.6f, p=%.4f)", mkt_log_loss, delta_ll_mkt, market_p_value)
-say("  Baseline v0   : %.6f  (dLL vs base: %+.6f, boot p=%.4f)", baseline_log_loss, delta_ll_vs_baseline, bootstrap_p_value)
+say("  Baseline v0   : %.6f  (dLL vs base: %+.6f, champ: %.6f, dChamp: %+.6f, boot p=%.4f)", baseline_log_loss, delta_ll_vs_baseline, best_kept_ll, delta_ll_vs_champion, bootstrap_p_value)
 say("  Slices        : %s", notes_str)
 say("  Leakage / Gate: leakage_pass=%s | gate_pass=%s | status=%s | %.2fs",
     tolower(as.character(leakage_pass)), tolower(as.character(gate_pass)), status_str, runtime_sec)
