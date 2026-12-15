@@ -1,0 +1,2 @@
+timestamp_utc	git_sha	hypothesis	status	gate_pass	primary_metric	log_loss	brier	mae	rmse	market_log_loss	delta_ll_vs_market	delta_ll_vs_baseline	bootstrap_p_value	oos_n	runtime_sec	notes
+2026-12-15T05:46:02Z	f1e9ecc	baseline_v0	BASELINE	false	log_loss	0.597476	0.207013	NA	NA	0.589424	0.008052	0.000000	1.000000	994	40.13	es=1.00 msd_l=0.25 msd_s=0.35 | brier_mkt=0.20279 | wc_dll=-0.00350 et_dll=+0.01915 open_dll=+0.00515
