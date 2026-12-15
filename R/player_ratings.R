@@ -85,7 +85,7 @@ compute_darts_bt <- function(matches,
 
   y_win <- as.numeric(df$p1_score > df$p2_score)
   y_shr <- as.numeric(df$p1_score) / tot_u
-  y <- 0.45 * y_win + 0.55 * y_shr
+  y <- 0.25 * y_win + 0.75 * y_shr
 
   # Conservative player-level tour-tier prior mean mu0 with inactivity decay
   # toward replacement_bt so retired stars do not floor at peak tier prior forever
