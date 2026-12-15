@@ -64,7 +64,7 @@ compute_darts_bt <- function(matches,
   i2 <- match(df$p2_key, players)
 
   tier_w_lut <- c(
-    major_tv = 2.0, euro_tour = 1.4, players_championship = 1.0,
+    major_tv = 2.8, euro_tour = 1.8, players_championship = 1.0,
     qualifier = 0.65, challenge_tour = 0.50, development_tour = 0.45,
     womens_series = 0.45, regional = 0.45, other = 0.45
   )
