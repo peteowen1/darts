@@ -963,8 +963,8 @@ estimate_player_ratings <- function(matches,
     opp_in_core = opp_key %in% pro_core_keys,
     valid_avg = !is.na(avg) & avg >= 40 & avg <= 135
   )]
-  dt[, time_w := 0.50 * 0.5^(days_ago / (0.20 * half_life_days)) +
-       0.50 * 0.5^(days_ago / (1.00 * half_life_days))]
+  dt[, time_w := 0.35 * 0.5^(days_ago / (0.27 * half_life_days)) +
+       0.65 * 0.5^(days_ago / (1.33 * half_life_days))]
   dt[, eff_w := time_w * approx_legs * s_w]
 
   # Pre-mask columns for pure C GForce aggregation (eliminates per-player R loops & table() calls)
