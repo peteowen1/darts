@@ -1138,7 +1138,10 @@ estimate_player_ratings <- function(matches,
   ratings <- tibble::as_tibble(avg_summary) |>
     dplyr::left_join(bt_tbl |> dplyr::select(player_key, bt_theta), by = "player_key") |>
     dplyr::left_join(stage_split_tbl |> dplyr::select(player_key, stage_split_eb), by = "player_key") |>
-    dplyr::mutate(stage_split_eb = dplyr::coalesce(stage_split_eb, 0.0))
+    dplyr::mutate(
+      stage_split_eb = dplyr::coalesce(stage_split_eb, 0.0),
+      avg_skill = avg_skill + 0.55 * stage_split_eb
+    )
   if (!is.null(elo_tbl)) {
     ratings <- ratings |>
       dplyr::left_join(elo_tbl |> dplyr::select(player_key, elo, elo_matches, last_match_date), by = "player_key")
