@@ -96,6 +96,56 @@ MODEL_180S_H3_DEFAULTS <- structure(
   class = "darts_180s_h3_model"
 )
 
+#' Canonical identifier for H5 individual player 180s right-tail tilt model
+#' @keywords internal
+MODEL_180S_PLAYER_TAIL_VERSION <- "h5_t19_cover_shot_tail_truncation"
+
+#' Ordered 4-feature vector for H5 player 180s right-tail exponential PMF tilt
+#' @keywords internal
+MODEL_180S_PLAYER_TAIL_FEATURES <- c("ev_t19", "ev_17x", "ev_r140", "ev_180_140")
+
+#' Locked pre-2025 OOS-verified defaults for H5 individual player 180s tail tilt
+#'
+#' Fitted strictly on < 2025 DartConnect PBP (n = 3,821 matches = 7,642
+#' player-matches) via 4-fold tournament-blocked OOF CV and validated on the
+#' locked 2025-2026 OOS holdout (22,204 player-matches across 305 tournaments):
+#' Player Joint LL 0.996116 -> 0.995998 (-0.000118, p = 0.0155), Player Count
+#' NLL 1.618717 -> 1.618528 (-0.000189, p = 0.0035), O4.5 -0.00015, O5.5
+#' -0.00020, MAE 1.0795 -> 1.0786, Calibration Bias +0.03741 -> +0.02698.
+#' @keywords internal
+MODEL_180S_PLAYER_TAIL_DEFAULTS <- structure(
+  list(
+    model_version = MODEL_180S_PLAYER_TAIL_VERSION,
+    k0 = 3L,
+    kmax = 30L,
+    best_l2 = 15000.0,
+    z_clip = 4.0,
+    theta_clip = 0.6,
+    b0 = -0.0132066160,
+    w = stats::setNames(
+      c(0.0030005508, 0.0007501696, -0.0005210405, -0.0021836209),
+      MODEL_180S_PLAYER_TAIL_FEATURES
+    ),
+    mu_ = stats::setNames(
+      c(0.0169440226, -0.0069534552, 0.0520230349, -0.0056564886),
+      MODEL_180S_PLAYER_TAIL_FEATURES
+    ),
+    sd_ = stats::setNames(
+      c(0.0269365843, 0.0048601131, 0.0394399714, 0.0532259516),
+      MODEL_180S_PLAYER_TAIL_FEATURES
+    ),
+    centers = list(
+      t19 = 0.08,
+      t19_17x = 0.015,
+      r140 = 0.16,
+      conv_180_140 = 0.28,
+      conv_prior_140 = 5.0,
+      evidence_prior_visits = 40.0
+    )
+  ),
+  class = "darts_player_180s_tail_model"
+)
+
 #' Exact DP Total Match-Legs Probability Distribution
 #'
 #' Computes the exact probability distribution of total legs played in a
@@ -2096,6 +2146,182 @@ predict_180s_h3_matchup <- function(p1_feat,
   )
 }
 
+.h3_apply_player_tail_tilt_one <- function(mu_v,
+                                           r_disp,
+                                           wsv_365,
+                                           w180_365,
+                                           w140_365,
+                                           w17x_365,
+                                           wt19_365,
+                                           tail_mod = NULL) {
+  tm <- tail_mod %||% MODEL_180S_PLAYER_TAIL_DEFAULTS
+  kmax <- as.integer(tm$kmax %||% 30L)
+  k0 <- as.integer(tm$k0 %||% 3L)
+  z_clip <- as.numeric(tm$z_clip %||% 4.0)
+  th_clip <- as.numeric(tm$theta_clip %||% 0.6)
+
+  wsv <- max(0.0, as.numeric(wsv_365))
+  w_ev <- wsv / (wsv + 40.0)
+  w180 <- max(0.0, as.numeric(w180_365))
+  w140 <- max(0.0, as.numeric(w140_365))
+  r140 <- if (wsv > 0) w140 / max(1.0, wsv) else 0.16
+  rt19 <- if (wsv > 0) max(0.0, as.numeric(wt19_365)) / max(1.0, wsv) else 0.08
+  r17x <- if (wsv > 0) max(0.0, as.numeric(w17x_365)) / max(1.0, wsv) else 0.015
+  conv <- (w180 + 5.0 * 0.28) / (w140 + 5.0)
+
+  raw_x <- c(
+    ev_t19 = w_ev * (rt19 - 0.08),
+    ev_17x = w_ev * (r17x - 0.015),
+    ev_r140 = w_ev * (r140 - 0.16),
+    ev_180_140 = w_ev * (conv - 0.28)
+  )
+  raw_x[!is.finite(raw_x)] <- 0.0
+  z_x <- (raw_x - as.numeric(tm$mu_)) / pmax(1e-6, as.numeric(tm$sd_))
+  z_x <- pmax(-z_clip, pmin(z_clip, z_x))
+  theta <- max(-th_clip, min(th_clip, as.numeric(tm$b0) + sum(z_x * as.numeric(tm$w))))
+
+  mu_c <- max(1e-4, as.numeric(mu_v))
+  r_c <- min(5000.0, max(0.5, as.numeric(r_disp)))
+  kk <- 0:(kmax - 1L)
+  p_low <- stats::dnbinom(kk, size = r_c, mu = mu_c)
+  p0 <- c(p_low, max(0.0, 1.0 - sum(p_low)))
+  p0 <- p0 / max(1e-15, sum(p0))
+  p0[p0 < 1e-15] <- 1e-15
+
+  h_vec <- pmax(0.0, (0:kmax) - k0)
+  lp <- log(p0) + theta * h_vec
+  ex <- exp(lp - max(lp))
+  pmf <- ex / max(1e-15, sum(ex))
+  list(pmf = pmf, exp_180 = sum((0:kmax) * pmf), theta = theta)
+}
+
+#' Predict Single-Matchup Individual Player 180s O/U via Wave 3 + H5 Tail Tilt
+#'
+#' Evaluates the Wave 3 `m37c_player_vol_disp_opp_x_3da` individual player
+#' marginals via [predict_180s_h3_matchup()] and applies the OOS-verified H5
+#' T19 cover-shot right-tail exponential PMF tilt (`h(k) = pmax(0, k - 3)`)
+#' to both players' discrete 180s count distributions, returning exact player
+#' O/U probabilities (`0.5..5.5`), discrete PMFs (`0..30`), and calibrated
+#' individual player expectations.
+#'
+#' @inheritParams predict_180s_h3_matchup
+#' @param tail_model Optional `"darts_player_180s_tail_model"` object (defaults
+#'   to `MODEL_180S_PLAYER_TAIL_DEFAULTS`).
+#' @param player_lines Numeric vector of individual player O/U half-lines
+#'   (default `c(0.5, 1.5, 2.5, 3.5, 4.5, 5.5)`).
+#' @return A list with `format`, `r_p`, `exp_legs`, `exp_180_p1`, `exp_180_p2`,
+#'   `exp_180_p1_raw`, `exp_180_p2_raw`, `p1_over`, `p2_over`, `pmf_1`,
+#'   `pmf_2`, `theta_1`, `theta_2`, `model_version`, and `tail_model_version`.
+#' @export
+predict_player_180s_ou_h3 <- function(p1_feat,
+                                      p2_feat,
+                                      model = NULL,
+                                      tail_model = NULL,
+                                      eta_skill = NULL,
+                                      first_to = 3L,
+                                      is_sets = TRUE,
+                                      first_to_legs = 3L,
+                                      is_stage = 1L,
+                                      double_in = FALSE,
+                                      player_lines = c(0.5, 1.5, 2.5, 3.5, 4.5, 5.5)) {
+  base_pred <- predict_180s_h3_matchup(
+    p1_feat = p1_feat,
+    p2_feat = p2_feat,
+    model = model,
+    eta_skill = eta_skill,
+    first_to = first_to,
+    is_sets = is_sets,
+    first_to_legs = first_to_legs,
+    is_stage = is_stage,
+    double_in = double_in
+  )
+  tm <- tail_model %||% MODEL_180S_PLAYER_TAIL_DEFAULTS
+
+  get_num <- function(obj, nm, default) {
+    if (is.null(obj)) return(default)
+    val <- if (is.data.frame(obj)) {
+      if (nrow(obj) > 0L && nm %in% names(obj)) obj[[nm]][1L] else NA_real_
+    } else if (is.list(obj)) {
+      if (nm %in% names(obj)) obj[[nm]] else NA_real_
+    } else {
+      NA_real_
+    }
+    v <- suppressWarnings(as.numeric(val)[1L])
+    if (length(v) == 1L && is.finite(v)) v else default
+  }
+
+  extract_tail_inputs <- function(obj) {
+    wsv <- max(0.0, get_num(obj, "wsv_365", 0.0))
+    w180 <- max(0.0, get_num(obj, "w180_365", 0.0))
+    w140 <- get_num(obj, "w140_365", NA_real_)
+    if (!is.finite(w140)) {
+      r140_fb <- get_num(obj, "rate_140_plus_365", get_num(obj, "rate_140_plus", 0.16))
+      w140 <- if (wsv > 0) r140_fb * max(1.0, wsv) else 0.0
+    }
+    wt19 <- get_num(obj, "wt19_365", NA_real_)
+    if (!is.finite(wt19)) {
+      t19_fb <- get_num(obj, "t19_share", 0.08)
+      wt19 <- if (wsv > 0) t19_fb * max(1.0, wsv) else 0.0
+    }
+    w17x <- get_num(obj, "w17x_365", NA_real_)
+    if (!is.finite(w17x)) {
+      t17x_fb <- get_num(obj, "t19_17x_share", 0.015)
+      w17x <- if (wsv > 0) t17x_fb * max(1.0, wsv) else 0.0
+    }
+    list(wsv_365 = wsv, w180_365 = w180, w140_365 = max(0.0, w140),
+         w17x_365 = max(0.0, w17x), wt19_365 = max(0.0, wt19))
+  }
+
+  t1_in <- extract_tail_inputs(p1_feat)
+  t2_in <- extract_tail_inputs(p2_feat)
+  res1 <- .h3_apply_player_tail_tilt_one(
+    base_pred$exp_180_p1, base_pred$r_tot,
+    t1_in$wsv_365, t1_in$w180_365, t1_in$w140_365, t1_in$w17x_365, t1_in$wt19_365,
+    tail_mod = tm
+  )
+  res2 <- .h3_apply_player_tail_tilt_one(
+    base_pred$exp_180_p2, base_pred$r_tot,
+    t2_in$wsv_365, t2_in$w180_365, t2_in$w140_365, t2_in$w17x_365, t2_in$wt19_365,
+    tail_mod = tm
+  )
+
+  lines_num <- as.numeric(player_lines)
+  k_cuts <- as.integer(floor(lines_num))
+  kmax <- length(res1$pmf) - 1L
+  cdf1 <- cumsum(res1$pmf)
+  cdf2 <- cumsum(res2$pmf)
+  p1_over <- vapply(k_cuts, function(kc) {
+    if (kc < 0L) return(1.0 - 1e-6)
+    if (kc >= kmax) return(1e-6)
+    .h3_clip_p(1.0 - cdf1[kc + 1L])
+  }, numeric(1L))
+  p2_over <- vapply(k_cuts, function(kc) {
+    if (kc < 0L) return(1.0 - 1e-6)
+    if (kc >= kmax) return(1e-6)
+    .h3_clip_p(1.0 - cdf2[kc + 1L])
+  }, numeric(1L))
+  names(p1_over) <- sprintf("%.1f", lines_num)
+  names(p2_over) <- sprintf("%.1f", lines_num)
+
+  list(
+    format = base_pred$format,
+    r_p = base_pred$r_tot,
+    exp_legs = base_pred$exp_legs,
+    exp_180_p1 = res1$exp_180,
+    exp_180_p2 = res2$exp_180,
+    exp_180_p1_raw = base_pred$exp_180_p1,
+    exp_180_p2_raw = base_pred$exp_180_p2,
+    p1_over = p1_over,
+    p2_over = p2_over,
+    pmf_1 = res1$pmf,
+    pmf_2 = res2$pmf,
+    theta_1 = res1$theta,
+    theta_2 = res2$theta,
+    model_version = base_pred$model_version,
+    tail_model_version = tm$model_version %||% MODEL_180S_PLAYER_TAIL_VERSION
+  )
+}
+
 #' Export Calibrated H3 180s Model Parameters to JSON
 #'
 #' Writes a self-contained JSON specification (`model_180s_v2.json`) containing
@@ -2209,6 +2435,20 @@ write_180s_model_json <- function(model = NULL, path) {
       form_coupling_slope = 0.55,
       gh_z = gh_z,
       gh_w = gh_w
+    ),
+    player_tail = list(
+      model_version = MODEL_180S_PLAYER_TAIL_DEFAULTS$model_version,
+      k0 = as.integer(MODEL_180S_PLAYER_TAIL_DEFAULTS$k0),
+      kmax = as.integer(MODEL_180S_PLAYER_TAIL_DEFAULTS$kmax),
+      best_l2 = as.numeric(MODEL_180S_PLAYER_TAIL_DEFAULTS$best_l2),
+      z_clip = as.numeric(MODEL_180S_PLAYER_TAIL_DEFAULTS$z_clip),
+      theta_clip = as.numeric(MODEL_180S_PLAYER_TAIL_DEFAULTS$theta_clip),
+      features = MODEL_180S_PLAYER_TAIL_FEATURES,
+      b0 = as.numeric(MODEL_180S_PLAYER_TAIL_DEFAULTS$b0),
+      w = as.numeric(MODEL_180S_PLAYER_TAIL_DEFAULTS$w),
+      mu = as.numeric(MODEL_180S_PLAYER_TAIL_DEFAULTS$mu_),
+      sd = as.numeric(MODEL_180S_PLAYER_TAIL_DEFAULTS$sd_),
+      centers = MODEL_180S_PLAYER_TAIL_DEFAULTS$centers
     ),
     ratings_player_columns = c(
       "t19_share", "t19_17x_share", "f9_avg", "scoring_sd", "darts_won_avg",
