@@ -1,13 +1,11 @@
 # ==============================================================================
 # candidate.R (EDITABLE during Darts 180s autoresearch)
 #
-# H3 (h3_evidence_gated_t19_f9_opp_tempo):
-#   Stacks an evidence-gated (w_ev = wsv / (wsv + 40)), L2-regularized Poisson
-#   log-rate residual (F9 bombing gap, scoring SD, CVA, 140+/visit density,
-#   T19 cover-shot switch share, 17x switch share, opponent avg/darts-won tempo,
-#   stage-vs-floor split, and format-length log(first_to)) on top of H2's
-#   pre-2025 calibrated DP leg-count + NB dispersion + GH form-shock engine,
-#   with L2 tuned strictly via 4-fold tournament-blocked CV on < 2025 PBP.
+# Move-37 #2 (m37c_player_vol_disp_opp_x_3da):
+#   Adds player-specific match volatility dispersion scaling (vol_mult^alpha_vol
+#   for Total 180s r_tot) and symmetric opponent-pressure x 3DA interaction
+#   plus leg-win-share visit asymmetry inside the H9 post-DP ridge head,
+#   strictly calibrated on pre-2025 OOF on top of m37b champion.
 # ==============================================================================
 
 .d_clip_p <- function(p) pmin(1 - 1e-6, pmax(1e-6, as.numeric(p)))
@@ -84,7 +82,86 @@
   list(b0 = opt$par[1L], w = opt$par[-1L])
 }
 
-.d_eval_core <- function(df, r1, r2, b0, eta_scale, k_disp_legs, sd_form_mult, r_tot_mult) {
+.d_dp_leg_dists_vec <- function(ph1_v, ph2_v, ft_v, is_sets_v) {
+  ph1_r <- round(pmin(0.96, pmax(0.04, ph1_v)), 3L)
+  ph2_r <- round(pmin(0.96, pmax(0.04, ph2_v)), 3L)
+  keys  <- paste(ft_v, as.integer(is_sets_v), ph1_r, ph2_r, sep = "_")
+  ukeys <- unique(keys)
+  first_idx <- match(ukeys, keys)
+  u_mu <- numeric(length(ukeys))
+  u_va <- numeric(length(ukeys))
+  u_dist <- vector("list", length(ukeys))
+  for (j in seq_along(ukeys)) {
+    i <- first_idx[j]
+    ld <- dp_match_legs_dist(ph1_r[i], ph2_r[i], first_to = ft_v[i], is_sets = is_sets_v[i], first_to_legs = 3L)
+    pr <- ld$prob / sum(ld$prob)
+    m  <- sum(ld$legs * pr)
+    u_mu[j] <- m
+    u_va[j] <- sum(((ld$legs - m)^2) * pr)
+    nz <- which(pr > 1e-4)
+    p_nz <- pr[nz]; p_nz <- p_nz / sum(p_nz)
+    u_dist[[j]] <- list(legs = ld$legs[nz], prob = p_nz)
+  }
+  m_idx <- match(keys, ukeys)
+  list(mu = u_mu[m_idx], var = u_va[m_idx], m_idx = m_idx, u_dist = u_dist)
+}
+
+.d_3way_exact_L <- function(r1_v, r2_v, dp_obj, nv_visits = 5.0, k_d = 1500.0) {
+  n <- length(r1_v)
+  u_len <- vapply(dp_obj$u_dist, function(x) length(x$legs), integer(1L))
+  r_len <- u_len[dp_obj$m_idx]
+  row_i <- rep.int(seq_len(n), r_len)
+  u_L <- lapply(dp_obj$u_dist, `[[`, "legs")
+  u_P <- lapply(dp_obj$u_dist, `[[`, "prob")
+  L_all <- unlist(u_L[dp_obj$m_idx], use.names = FALSE)
+  P_all <- unlist(u_P[dp_obj$m_idx], use.names = FALSE)
+
+  p3_out <- matrix(0.0, nrow = n, ncol = 3L)
+  uL_vals <- sort(unique(L_all))
+  for (Lv in uL_vals) {
+    sel <- which(L_all == Lv)
+    ri  <- row_i[sel]
+    wi  <- P_all[sel]
+    m1  <- pmax(0.02, Lv * r1_v[ri])
+    m2  <- pmax(0.02, Lv * r2_v[ri])
+    m_max <- max(m1, m2)
+    KMAX <- max(20L, min(60L, as.integer(ceiling(m_max + 6.0 * sqrt(m_max + 1.0)))))
+    kk <- 0:KMAX
+    ns <- length(ri)
+    if (is.finite(nv_visits)) {
+      sz <- max(1L, as.integer(round(nv_visits * Lv)))
+      pr1 <- pmin(0.95, pmax(1e-5, m1 / sz))
+      pr2 <- pmin(0.95, pmax(1e-5, m2 / sz))
+      p1_m <- matrix(stats::dbinom(rep(kk, each = ns), size = sz, prob = rep(pr1, times = KMAX + 1L)), nrow = ns)
+      p2_m <- matrix(stats::dbinom(rep(kk, each = ns), size = sz, prob = rep(pr2, times = KMAX + 1L)), nrow = ns)
+    } else if (all(k_d >= 1000.0)) {
+      p1_m <- matrix(stats::dpois(rep(kk, each = ns), lambda = rep(m1, times = KMAX + 1L)), nrow = ns)
+      p2_m <- matrix(stats::dpois(rep(kk, each = ns), lambda = rep(m2, times = KMAX + 1L)), nrow = ns)
+    } else {
+      kv <- if (length(k_d) == 1L) rep(k_d, ns) else k_d[ri]
+      p1_m <- matrix(stats::dnbinom(rep(kk, each = ns), size = rep(kv, times = KMAX + 1L), mu = rep(m1, times = KMAX + 1L)), nrow = ns)
+      p2_m <- matrix(stats::dnbinom(rep(kk, each = ns), size = rep(kv, times = KMAX + 1L), mu = rep(m2, times = KMAX + 1L)), nrow = ns)
+    }
+    p1_m <- p1_m / pmax(1e-15, rowSums(p1_m))
+    p2_m <- p2_m / pmax(1e-15, rowSums(p2_m))
+    pt  <- rowSums(p1_m * p2_m)
+    if (ns == 1L) {
+      cdf2 <- c(0.0, cumsum(p2_m[1L, -(KMAX + 1L)]))
+      pw1  <- sum(p1_m[1L, ] * cdf2)
+    } else {
+      cdf2 <- cbind(0.0, t(apply(p2_m[, -(KMAX + 1L), drop = FALSE], 1L, cumsum)))
+      pw1  <- rowSums(p1_m * cdf2)
+    }
+    pw2 <- pmax(0.0, 1.0 - pw1 - pt)
+    p3_out[ri, 1L] <- p3_out[ri, 1L] + wi * pw1
+    p3_out[ri, 2L] <- p3_out[ri, 2L] + wi * pt
+    p3_out[ri, 3L] <- p3_out[ri, 3L] + wi * pw2
+  }
+  p3_out
+}
+
+.d_eval_core <- function(df, r1, r2, b0, eta_scale, k_disp_legs, sd_form_mult, r_tot_mult,
+                         nv_visits = 5.0, vol_disp_alpha = 0.0, lm_list = NULL, need_3way = TRUE) {
   n <- nrow(df)
   stage_m <- data.table::fifelse(df$is_stage == 1L & !df$is_sets, 1.05, 1.00)
   k_d     <- data.table::fifelse(df$is_sets, 30.0, k_disp_legs)
@@ -106,15 +183,20 @@
 
   for (g in seq_along(gh_z)) {
     z <- gh_z[g]; wg <- gh_w[g]
-    eta_g <- eta_v + form_sd_eff * z
-    lm_g  <- .dp_leg_moments_vec(stats::plogis(b0 + eta_g), stats::plogis(b0 - eta_g),
-                                 df$first_to, df$is_sets)
+    if (!is.null(lm_list)) {
+      lm_g <- lm_list[[g]]
+    } else {
+      eta_g <- eta_v + form_sd_eff * z
+      lm_g  <- .d_dp_leg_dists_vec(stats::plogis(b0 + eta_g), stats::plogis(b0 - eta_g),
+                                   df$first_to, df$is_sets)
+    }
     rf1 <- r1 * stage_m * exp( 0.55 * sd_form * z)
     rf2 <- r2 * stage_m * exp(-0.55 * sd_form * z)
     m1_g <- pmax(0.02, lm_g$mu * rf1)
     m2_g <- pmax(0.02, lm_g$mu * rf2)
     mt_g <- m1_g + m2_g
     el2_g <- lm_g$var + lm_g$mu^2
+    # Exact Law of Total Variance for Total Match 180s (match-level variance adds across N1 + N2)
     cond_var_g <- mt_g + el2_g * (rf1^2 + rf2^2) / k_d + lm_g$var * (rf1 + rf2)^2
 
     e_m1       <- e_m1 + wg * m1_g
@@ -122,14 +204,22 @@
     e_tot      <- e_tot + wg * mt_g
     e_tot2     <- e_tot2 + wg * (mt_g^2)
     e_cond_var <- e_cond_var + wg * cond_var_g
-    p3_acc     <- p3_acc + wg * .nb_3way_vec(m1_g, m2_g, k_d)
+    if (isTRUE(need_3way)) {
+      p3_acc   <- p3_acc + wg * .d_3way_exact_L(rf1, rf2, lm_g, nv_visits = nv_visits, k_d = k_d)
+    }
   }
   var_tot <- e_cond_var + pmax(0.0, e_tot2 - e_tot^2)
-  r_tot   <- pmin(500.0, pmax(0.5, r_tot_mult * (e_tot^2) / pmax(1e-4, var_tot - e_tot)))
-  p3_acc  <- p3_acc / rowSums(p3_acc)
+  vol_sc  <- pmax(0.5, pmin(2.0, as.numeric(df$vol_mult)))^vol_disp_alpha
+  r_tot   <- pmin(500.0, pmax(0.5, r_tot_mult * vol_sc * (e_tot^2) / pmax(1e-4, var_tot - e_tot)))
+  if (isTRUE(need_3way)) {
+    p3_acc <- p3_acc / rowSums(p3_acc)
+    p1_o <- .d_clip_p(p3_acc[, 1]); pt_o <- .d_clip_p(p3_acc[, 2]); p2_o <- .d_clip_p(p3_acc[, 3])
+  } else {
+    p1_o <- rep(1 / 3, n); pt_o <- rep(1 / 3, n); p2_o <- rep(1 / 3, n)
+  }
 
   list(e_tot = e_tot, e_m1 = e_m1, e_m2 = e_m2, r_tot = r_tot,
-       p1 = .d_clip_p(p3_acc[, 1]), pt = .d_clip_p(p3_acc[, 2]), p2 = .d_clip_p(p3_acc[, 3]))
+       p1 = p1_o, pt = pt_o, p2 = p2_o)
 }
 
 .d_base_rates <- function(df, pr_a, pr_b, kern_w, prior_legs) {
@@ -141,6 +231,41 @@
   w2  <- kern_w[1] * df$p2_w180_60 + kern_w[2] * df$p2_w180_120 + kern_w[3] * df$p2_w180_240 + kern_w[4] * df$p2_w180_365
   list(r1 = (w1 + prior_legs * pr1) / (wl1 + prior_legs),
        r2 = (w2 + prior_legs * pr2) / (wl2 + prior_legs))
+}
+
+.d_post_mats <- function(df, r1, r2, e_m1, e_m2, stats_obj = NULL) {
+  mk <- function(r_own, r_opp, em_own, em_opp, eta_s, pfx, opp) {
+    a_own <- as.numeric(df[[paste0(pfx, "avg_skill")]]) - 88.0
+    a_opp <- as.numeric(df[[paste0(opp, "avg_skill")]]) - 88.0
+    cbind(
+      log_r_ratio     = log(pmax(0.02, r_own) / pmax(0.02, r_opp)),
+      eta_signed      = eta_s,
+      eta_abs         = abs(eta_s),
+      log_em_tot      = log(pmax(0.1, em_own + em_opp) / 4.2),
+      mom_own         = as.numeric(df[[paste0(pfx, "avg_fast")]]) - as.numeric(df[[paste0(pfx, "avg_slow")]]),
+      mom_opp         = as.numeric(df[[paste0(opp, "avg_fast")]]) - as.numeric(df[[paste0(opp, "avg_slow")]]),
+      vol_own         = as.numeric(df[[paste0(pfx, "vol_sd")]]) - 5.8,
+      vol_opp         = as.numeric(df[[paste0(opp, "vol_sd")]]) - 5.8,
+      opp_press_x_3da = (a_own * a_opp) / 25.0,
+      win_share_asym  = stats::plogis(eta_s) - 0.5
+    )
+  }
+  Z1 <- mk(r1, r2, e_m1, e_m2,  df$eta_skill, "p1_", "p2_")
+  Z2 <- mk(r2, r1, e_m2, e_m1, -df$eta_skill, "p2_", "p1_")
+  p  <- ncol(Z1)
+  if (is.null(stats_obj)) {
+    Zb <- rbind(Z1, Z2)
+    sd_ <- vapply(seq_len(p), function(j) {
+      ok <- is.finite(Zb[, j])
+      s <- if (sum(ok) > 10L) stats::sd(Zb[ok, j]) else 1.0
+      if (!is.finite(s) || s < 1e-6) 1.0 else s
+    }, numeric(1L))
+    stats_obj <- list(sd_ = sd_)
+  }
+  Z1[!is.finite(Z1)] <- 0.0; Z2[!is.finite(Z2)] <- 0.0
+  Z1 <- sweep(Z1, 2L, stats_obj$sd_, "/"); Z2 <- sweep(Z2, 2L, stats_obj$sd_, "/")
+  Z1[] <- pmax(-4.0, pmin(4.0, Z1)); Z2[] <- pmax(-4.0, pmin(4.0, Z2))
+  list(Z1 = Z1, Z2 = Z2, stats = stats_obj)
 }
 
 fit_candidate <- function(train_df) {
@@ -219,38 +344,84 @@ fit_candidate <- function(train_df) {
     l2 = best_l2
   )
 
-  # Step 4: Calibrate k_disp_legs, sd_form_mult, r_tot_mult strictly on OOF rates
-  best_jll <- Inf; best_kd <- 8.0; best_sfm <- 1.0; best_rtm <- 1.0
-  for (kd in c(6.0, 10.0, 16.0, 25.0, 45.0)) {
-    for (sfm in c(0.6, 1.0, 1.3)) {
-      ev <- .d_eval_core(train_df, best_oof_r1, best_oof_r2, best_b0, best_es, kd, sfm, 1.0)
+  # Step 4: Calibrate exact DP leg-PMF finite-visit Binomial nv_visits for 3-way Most 180s,
+  # plus sd_form_mult and bounded LTV r_tot_mult (preserving physical DP leg-count variance)
+  gh_z <- c(-2.651961, -1.673552, -0.816288, 0.0, 0.816288, 1.673552, 2.651961)
+  msd_tr <- data.table::fifelse(train_df$is_sets, 0.35, 0.25)
+  sd_m_tr <- data.table::fifelse(train_df$is_sets, 0.60, 1.00)
+  fse_tr <- msd_tr * sd_m_tr
+  lm_list_tr <- lapply(gh_z, function(z) {
+    eta_g <- best_es * train_df$eta_skill + fse_tr * z
+    .d_dp_leg_dists_vec(stats::plogis(best_b0 + eta_g), stats::plogis(best_b0 - eta_g),
+                        train_df$first_to, train_df$is_sets)
+  })
+
+  best_jll <- Inf; best_kd <- 1500.0; best_sfm <- 0.0; best_rtm <- 2.5; best_nv <- 5.0; best_vda <- 0.0
+  vol_tr <- pmax(0.5, pmin(2.0, as.numeric(train_df$vol_mult)))
+  for (nv in c(Inf, 8.0, 5.0, 3.5)) {
+    for (sfm in c(0.0, 0.25, 0.55)) {
+      ev <- .d_eval_core(train_df, best_oof_r1, best_oof_r2, best_b0, best_es, 1500.0, sfm, 1.0,
+                         nv_visits = nv, vol_disp_alpha = 0.0, lm_list = lm_list_tr, need_3way = TRUE)
       ll_m <- mean(.d_ll_3way(train_df$most_180_outcome, ev$p1, ev$pt, ev$p2))
       for (rtm in c(0.75, 1.0, 1.35, 1.80, 2.50)) {
-        ll_t <- -mean(stats::dnbinom(as.integer(train_df$tot_180),
-                                     size = pmin(500.0, pmax(0.5, ev$r_tot * rtm)),
-                                     mu = ev$e_tot, log = TRUE))
-        jll <- 0.5 * (ll_t + ll_m)
-        if (jll < best_jll) {
-          best_jll <- jll; best_kd <- kd; best_sfm <- sfm; best_rtm <- rtm
+        for (vda in c(-1.5, -0.75, 0.0, 0.75)) {
+          ll_t <- -mean(stats::dnbinom(as.integer(train_df$tot_180),
+                                       size = pmin(500.0, pmax(0.5, ev$r_tot * rtm * (vol_tr^vda))),
+                                       mu = ev$e_tot, log = TRUE))
+          jll <- 0.5 * (ll_t + ll_m)
+          if (jll < best_jll) {
+            best_jll <- jll; best_nv <- nv; best_sfm <- sfm; best_rtm <- rtm; best_vda <- vda
+          }
         }
       }
     }
   }
 
+  # Step 5: H9 + Move-37 #2 symmetric (k1 <-> k2 exchangeable) L2 Poisson ridge post-DP residual head
+  ev_oof <- .d_eval_core(train_df, best_oof_r1, best_oof_r2, best_b0, best_es, best_kd, best_sfm, best_rtm,
+                         nv_visits = best_nv, vol_disp_alpha = best_vda, lm_list = lm_list_tr, need_3way = FALSE)
+  pm_all <- .d_post_mats(train_df, best_oof_r1, best_oof_r2, ev_oof$e_m1, ev_oof$e_m2, NULL)
+  best_l2p <- 10000.0; best_post_cv <- Inf
+  for (l2p in c(200.0, 1000.0, 4000.0, 15000.0, 60000.0)) {
+    om1 <- numeric(nrow(train_df)); om2 <- numeric(nrow(train_df))
+    for (f in 1:4) {
+      va <- which(fold_id == f); tr_i <- which(fold_id != f)
+      Xp <- rbind(pm_all$Z1[tr_i, , drop = FALSE], pm_all$Z2[tr_i, , drop = FALSE])
+      yp <- c(train_df$n180_1[tr_i], train_df$n180_2[tr_i])
+      offp <- log(pmax(0.02, c(ev_oof$e_m1[tr_i], ev_oof$e_m2[tr_i])))
+      mp <- .d_fit_pois_resid(Xp, yp, offp, l2 = l2p)
+      om1[va] <- pmax(0.02, ev_oof$e_m1[va] * exp(pmin(0.35, pmax(-0.35, mp$b0 + as.vector(pm_all$Z1[va, , drop = FALSE] %*% mp$w)))))
+      om2[va] <- pmax(0.02, ev_oof$e_m2[va] * exp(pmin(0.35, pmax(-0.35, mp$b0 + as.vector(pm_all$Z2[va, , drop = FALSE] %*% mp$w)))))
+    }
+    cv_t <- -mean(stats::dnbinom(as.integer(train_df$tot_180), size = ev_oof$r_tot, mu = om1 + om2, log = TRUE))
+    if (cv_t < best_post_cv) { best_post_cv <- cv_t; best_l2p <- l2p }
+  }
+  m_post <- .d_fit_pois_resid(
+    rbind(pm_all$Z1, pm_all$Z2),
+    c(train_df$n180_1, train_df$n180_2),
+    log(pmax(0.02, c(ev_oof$e_m1, ev_oof$e_m2))),
+    l2 = best_l2p
+  )
+
   list(
-    name         = "h3_evidence_gated_t19_f9_opp_tempo",
-    pr_a         = pr_a,
-    pr_b         = pr_b,
-    kern_w       = best_kern,
-    prior_legs   = best_pl,
-    rm_stats     = rm_all$stats,
-    m_resid      = m_resid,
-    best_l2      = best_l2,
-    b0           = best_b0,
-    eta_scale    = best_es,
-    k_disp_legs  = best_kd,
-    sd_form_mult = best_sfm,
-    r_tot_mult   = best_rtm
+    name           = "m37c_player_vol_disp_opp_x_3da",
+    pr_a           = pr_a,
+    pr_b           = pr_b,
+    kern_w         = best_kern,
+    prior_legs     = best_pl,
+    rm_stats       = rm_all$stats,
+    m_resid        = m_resid,
+    best_l2        = best_l2,
+    b0             = best_b0,
+    eta_scale      = best_es,
+    k_disp_legs    = best_kd,
+    sd_form_mult   = best_sfm,
+    r_tot_mult     = best_rtm,
+    nv_visits      = best_nv,
+    vol_disp_alpha = best_vda,
+    pm_stats       = pm_all$stats,
+    m_post         = m_post,
+    best_l2p       = best_l2p
   )
 }
 
@@ -262,9 +433,33 @@ predict_candidate <- function(model, test_x) {
   r1 <- pmin(0.65, pmax(0.02, br$r1 * exp(s1)))
   r2 <- pmin(0.65, pmax(0.02, br$r2 * exp(s2)))
 
-  ev <- .d_eval_core(
+  gh_z <- c(-2.651961, -1.673552, -0.816288, 0.0, 0.816288, 1.673552, 2.651961)
+  msd_te <- data.table::fifelse(test_x$is_sets, 0.35, 0.25)
+  sd_m_te <- data.table::fifelse(test_x$is_sets, 0.60, 1.00)
+  fse_te <- msd_te * sd_m_te
+  lm_list_te <- lapply(gh_z, function(z) {
+    eta_g <- model$eta_scale * test_x$eta_skill + fse_te * z
+    .d_dp_leg_dists_vec(stats::plogis(model$b0 + eta_g), stats::plogis(model$b0 - eta_g),
+                        test_x$first_to, test_x$is_sets)
+  })
+
+  ev0 <- .d_eval_core(
     test_x, r1, r2, model$b0, model$eta_scale,
-    model$k_disp_legs, model$sd_form_mult, model$r_tot_mult
+    model$k_disp_legs, model$sd_form_mult, model$r_tot_mult,
+    nv_visits = model$nv_visits, vol_disp_alpha = model$vol_disp_alpha,
+    lm_list = lm_list_te, need_3way = FALSE
+  )
+  pm <- .d_post_mats(test_x, r1, r2, ev0$e_m1, ev0$e_m2, model$pm_stats)
+  d1 <- pmin(0.35, pmax(-0.35, model$m_post$b0 + as.vector(pm$Z1 %*% model$m_post$w)))
+  d2 <- pmin(0.35, pmax(-0.35, model$m_post$b0 + as.vector(pm$Z2 %*% model$m_post$w)))
+  r1_f <- pmin(0.65, pmax(0.02, r1 * exp(d1)))
+  r2_f <- pmin(0.65, pmax(0.02, r2 * exp(d2)))
+
+  ev <- .d_eval_core(
+    test_x, r1_f, r2_f, model$b0, model$eta_scale,
+    model$k_disp_legs, model$sd_form_mult, model$r_tot_mult,
+    nv_visits = model$nv_visits, vol_disp_alpha = model$vol_disp_alpha,
+    lm_list = lm_list_te, need_3way = TRUE
   )
   data.table::data.table(
     match_id    = as.character(test_x$match_id),

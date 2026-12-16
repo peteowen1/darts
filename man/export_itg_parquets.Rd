@@ -18,7 +18,9 @@ export_itg_parquets(
   wc_winning_double = NULL,
   player_accuracy = NULL,
   match_pbp = NULL,
-  leg_model = NULL
+  leg_model = NULL,
+  model_180s = NULL,
+  player_180s_features = NULL
 )
 }
 \arguments{
@@ -47,6 +49,8 @@ is applied automatically before exporting \code{wc2027_r1_props.parquet}.}
 
 \item{wc_winning_double}{Optional tournament winning-double tibble from \code{\link[=predict_tournament_winning_double]{predict_tournament_winning_double()}}.}
 
+\item{player_accuracy}{Optional player board-accuracy table from \code{\link[=fit_player_accuracy_table]{fit_player_accuracy_table()}}.}
+
 \item{match_pbp}{Optional per-player-match PBP metrics tibble (with \code{match_date},
 \code{legs_played}, \code{n_180}) used to compute Exact DP NB-GH Total 180s props when
 \code{r1_props} is provided.}
@@ -54,11 +58,15 @@ is applied automatically before exporting \code{wc2027_r1_props.parquet}.}
 \item{leg_model}{Optional \code{"darts_leg_model"} object passed to
 \code{\link[=enrich_r1_props_total_180s]{enrich_r1_props_total_180s()}}.}
 
-\item{player_accuracy}{Optional player 2D board accuracy tibble from
-\code{\link[=fit_player_accuracy_table]{fit_player_accuracy_table()}}.}
+\item{model_180s}{Optional \code{"darts_180s_h3_model"} object from
+\code{\link[=fit_180s_model_h3]{fit_180s_model_h3()}}. When supplied, also writes \code{model_180s_v2.json} into
+\code{out_dir}.}
+
+\item{player_180s_features}{Optional precomputed tibble from
+\code{\link[=compute_player_180s_features]{compute_player_180s_features()}}.}
 }
 \value{
-Invisibly, character vector of written file paths.
+Invisibly, character vector of written parquet file paths.
 }
 \description{
 Writes standardized parquet files into \code{out_dir} ready for Cloudflare R2

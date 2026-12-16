@@ -56,6 +56,7 @@ sanitize_for_itg <- function(df) {
 #' @param player_doubles Optional per-double breakdown tibble from [compute_player_doubles()].
 #' @param player_checkouts Optional per-score checkout/setup tibble from [compute_player_checkouts()].
 #' @param wc_winning_double Optional tournament winning-double tibble from [predict_tournament_winning_double()].
+#' @param player_accuracy Optional player board-accuracy table from [fit_player_accuracy_table()].
 #' @param match_pbp Optional per-player-match PBP metrics tibble (with `match_date`,
 #'   `legs_played`, `n_180`) used to compute Exact DP NB-GH Total 180s props when
 #'   `r1_props` is provided.

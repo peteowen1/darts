@@ -51,7 +51,7 @@ jobs:
           Rscript data-raw/02b_fill_2026_series.R
           Rscript data-raw/03_scrape_dartconnect_pbp.R
           Rscript data-raw/04_fit_validate_and_sim.R
-      - name: Upload ITG parquets & refreshed cache to Cloudflare R2
+      - name: Upload ITG parquets, model JSON & refreshed cache to Cloudflare R2
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -59,6 +59,10 @@ jobs:
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::warning::CLOUDFLARE_R2_TOKEN or CLOUDFLARE_ACCOUNT_ID secret is not set; skipping R2 upload."
             exit 0
+          fi
+          if [ ! -f "data-raw/output/itg_r2/model_180s_v2.json" ]; then
+            echo "::error::Expected data-raw/output/itg_r2/model_180s_v2.json was not produced by 04_fit_validate_and_sim.R"
+            exit 1
           fi
           put_r2() {
             local key="$1" file="$2" ctype="$3" cc="${4:-}"
@@ -77,12 +81,17 @@ jobs:
             bn=$(basename "$f")
             put_r2 "inthegame-data/darts/${bn}" "$f" "application/vnd.apache.parquet" "public, max-age=300"
           done
+          for f in data-raw/output/itg_r2/*.json; do
+            [ -f "$f" ] || continue
+            bn=$(basename "$f")
+            put_r2 "inthegame-data/darts/${bn}" "$f" "application/json" "public, max-age=300"
+          done
           for f in mastercaller_majors.parquet mastercaller_eurotour.parquet mastercaller_worldseries.parquet dc_matches_raw.parquet dc_pbp_legs.parquet dc_pbp_visits.parquet; do
             if [ -f "data-raw/cache/${f}" ]; then
               put_r2 "inthegame-data/darts/_cache/${f}" "data-raw/cache/${f}" "application/octet-stream"
             fi
           done
-      - name: Verify uploaded R2 parquets return HTTP 200
+      - name: Verify uploaded R2 parquets & model JSON return HTTP 200
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -91,12 +100,13 @@ jobs:
             echo "Skipping R2 HTTP 200 check (credentials not configured)."
             exit 0
           fi
-          for f in data-raw/output/itg_r2/*.parquet; do
+          for f in data-raw/output/itg_r2/*.parquet data-raw/output/itg_r2/*.json; do
+            [ -f "$f" ] || continue
             bn=$(basename "$f")
             code=$(curl -sS -o /dev/null -w '%{http_code}' "https://data.inthegame.blog/darts/${bn}")
             echo "  ${bn}: HTTP ${code}"
             if [ "$code" != "200" ]; then
-              echo "::error::Uploaded parquet ${bn} returned HTTP ${code}"
+              echo "::error::Uploaded asset ${bn} returned HTTP ${code}"
               exit 1
             fi
           done

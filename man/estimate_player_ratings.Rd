@@ -12,13 +12,13 @@ estimate_player_ratings(
   leg_model = NULL,
   include_elo = TRUE,
   use_kalman = TRUE,
-  kalman_weight = 0.5,
+  kalman_weight = 0.35,
   inact_grace_days = 60,
   inact_tau_days = 540,
   player_dob = NULL,
   age_peak = 41.5,
-  age_c_young = 0.0013553753942900048,
-  age_c_old = 0.02354696831413344
+  age_c_young = 0.00135537539429,
+  age_c_old = 0.0235469683141334
 )
 }
 \arguments{
@@ -40,7 +40,7 @@ backtests for a ~5-10x speedup (Model v6 uses \code{bt_theta}, not \code{elo}).}
 strictly-causal Online Adaptive Kalman 3DA estimate from
 \code{\link[=compute_kalman_3da]{compute_kalman_3da()}}. Set to \code{FALSE} for pure 2-horizon 30d/150d v6 ratings.}
 
-\item{kalman_weight}{Blend weight in \code{[0, 1]} applied to \code{kalman_3da} when
+\item{kalman_weight}{Blend weight in \verb{[0, 1]} applied to \code{kalman_3da} when
 \code{use_kalman = TRUE} (default \code{0.50}).}
 
 \item{inact_grace_days}{Active-play grace period in days before inactivity

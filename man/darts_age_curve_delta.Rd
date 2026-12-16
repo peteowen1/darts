@@ -38,6 +38,6 @@ Numeric vector of additive 3DA deltas (\code{0.0} when DOB is missing).
 Computes the additive 3DA age transition \code{mu(age_now) - mu(age_last)} using
 \code{\link[=darts_age_curve_mu]{darts_age_curve_mu()}}, with graceful \code{0.0} fallback when either age is
 missing/non-finite or \code{age_now <= age_last}. Defaults to \code{decline_only = TRUE}
-(strictly \code{<= 0}) so idle young players below peak age do not accrue phantom
+(strictly \verb{<= 0}) so idle young players below peak age do not accrue phantom
 skill gains during layoffs.
 }
