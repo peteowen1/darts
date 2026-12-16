@@ -1,0 +1,2 @@
+timestamp_utc	tag	status	oos_player_n	log_loss	baseline_ll	delta_ll_vs_baseline	delta_ll_vs_champion	player_count_nll	mean_ou_halfline_ll	mae	bias	p_vs_baseline	p_vs_champion	gate_pass	runtime_sec	hypothesis
+2026-12-16T02:32:17Z	baseline_v0	BASELINE	22204	0.996116	0.996116	0.000000	0.000000	1.618717	0.373516	1.0795	0.03741	1.000000	1.000000	FALSE	118.42	Wave 3 m37c_player_vol_disp_opp_x_3da individual player marginals (exp_180_1, exp_180_2) with Wave 3 LTV NB dispersion
