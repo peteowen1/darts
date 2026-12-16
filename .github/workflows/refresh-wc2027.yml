@@ -51,6 +51,13 @@ jobs:
           Rscript data-raw/02b_fill_2026_series.R
           Rscript data-raw/03_scrape_dartconnect_pbp.R
           Rscript data-raw/04_fit_validate_and_sim.R
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build WC 2027 Multi-Level Explorer Parquets
+        run: |
+          python -m pip install --quiet numpy pyarrow
+          python data-raw/11_build_wc2027_explorer.py || echo "::warning::WC 2027 explorer parquet build failed (non-blocking)"
       - name: Upload ITG parquets, model JSON & refreshed cache to Cloudflare R2
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_TOKEN }}
