@@ -1,11 +1,12 @@
 # ==============================================================================
 # candidate.R (EDITABLE during Darts 180s autoresearch)
 #
-# H4b (h4b_unclamped_kdisp_and_form_sd):
-#   Unclamps per-player conditional dispersion k_disp_legs (up to Poisson limit
-#   1500) and GH form-shock coupling sd_form_mult (down to 0.0) on pre-2025 OOF
-#   while preserving H3's bounded total-180s Law-of-Total-Variance r_tot_mult
-#   grid (0.75..2.50, r_tot <= 500) so leg-count variance is never collapsed.
+# H9 (h9_joint_sym_ridge_residual_head):
+#   Adds a strictly player-exchangeable (k1 <-> k2 mirrored) L2 Poisson ridge
+#   post-DP residual head directly on top of log(exp_180_1) and log(exp_180_2)
+#   (capturing cross-player rate ratio, signed/abs eta_skill, 3DA momentum,
+#   and match intensity) tuned strictly via 4-fold tournament CV on < 2025 PBP
+#   on top of H4b champion.
 # ==============================================================================
 
 .d_clip_p <- function(p) pmin(1 - 1e-6, pmax(1e-6, as.numeric(p)))
@@ -145,6 +146,37 @@
        r2 = (w2 + prior_legs * pr2) / (wl2 + prior_legs))
 }
 
+.d_post_mats <- function(df, r1, r2, e_m1, e_m2, stats_obj = NULL) {
+  mk <- function(r_own, r_opp, em_own, em_opp, eta_s, pfx, opp) {
+    cbind(
+      log_r_ratio = log(pmax(0.02, r_own) / pmax(0.02, r_opp)),
+      eta_signed  = eta_s,
+      eta_abs     = abs(eta_s),
+      log_em_tot  = log(pmax(0.1, em_own + em_opp) / 4.2),
+      mom_own     = as.numeric(df[[paste0(pfx, "avg_fast")]]) - as.numeric(df[[paste0(pfx, "avg_slow")]]),
+      mom_opp     = as.numeric(df[[paste0(opp, "avg_fast")]]) - as.numeric(df[[paste0(opp, "avg_slow")]]),
+      vol_own     = as.numeric(df[[paste0(pfx, "vol_sd")]]) - 5.8,
+      vol_opp     = as.numeric(df[[paste0(opp, "vol_sd")]]) - 5.8
+    )
+  }
+  Z1 <- mk(r1, r2, e_m1, e_m2,  df$eta_skill, "p1_", "p2_")
+  Z2 <- mk(r2, r1, e_m2, e_m1, -df$eta_skill, "p2_", "p1_")
+  p  <- ncol(Z1)
+  if (is.null(stats_obj)) {
+    Zb <- rbind(Z1, Z2)
+    sd_ <- vapply(seq_len(p), function(j) {
+      ok <- is.finite(Zb[, j])
+      s <- if (sum(ok) > 10L) stats::sd(Zb[ok, j]) else 1.0
+      if (!is.finite(s) || s < 1e-6) 1.0 else s
+    }, numeric(1L))
+    stats_obj <- list(sd_ = sd_)
+  }
+  Z1[!is.finite(Z1)] <- 0.0; Z2[!is.finite(Z2)] <- 0.0
+  Z1 <- sweep(Z1, 2L, stats_obj$sd_, "/"); Z2 <- sweep(Z2, 2L, stats_obj$sd_, "/")
+  Z1[] <- pmax(-4.0, pmin(4.0, Z1)); Z2[] <- pmax(-4.0, pmin(4.0, Z2))
+  list(Z1 = Z1, Z2 = Z2, stats = stats_obj)
+}
+
 fit_candidate <- function(train_df) {
   pr_df <- rbind(
     train_df[, .(n180 = n180_1, legs = actual_legs, avg = p1_avg_skill)],
@@ -250,8 +282,34 @@ fit_candidate <- function(train_df) {
     }
   }
 
+  # Step 5: H9 symmetric (k1 <-> k2 exchangeable) L2 Poisson ridge post-DP residual head
+  # directly on top of log(exp_180_1) and log(exp_180_2), tuned via 4-fold tournament CV
+  ev_oof <- .d_eval_core(train_df, best_oof_r1, best_oof_r2, best_b0, best_es, best_kd, best_sfm, best_rtm, lm_list = lm_list_tr)
+  pm_all <- .d_post_mats(train_df, best_oof_r1, best_oof_r2, ev_oof$e_m1, ev_oof$e_m2, NULL)
+  best_l2p <- 10000.0; best_post_cv <- Inf
+  for (l2p in c(200.0, 1000.0, 4000.0, 15000.0, 60000.0)) {
+    om1 <- numeric(nrow(train_df)); om2 <- numeric(nrow(train_df))
+    for (f in 1:4) {
+      va <- which(fold_id == f); tr_i <- which(fold_id != f)
+      Xp <- rbind(pm_all$Z1[tr_i, , drop = FALSE], pm_all$Z2[tr_i, , drop = FALSE])
+      yp <- c(train_df$n180_1[tr_i], train_df$n180_2[tr_i])
+      offp <- log(pmax(0.02, c(ev_oof$e_m1[tr_i], ev_oof$e_m2[tr_i])))
+      mp <- .d_fit_pois_resid(Xp, yp, offp, l2 = l2p)
+      om1[va] <- pmax(0.02, ev_oof$e_m1[va] * exp(pmin(0.35, pmax(-0.35, mp$b0 + as.vector(pm_all$Z1[va, , drop = FALSE] %*% mp$w)))))
+      om2[va] <- pmax(0.02, ev_oof$e_m2[va] * exp(pmin(0.35, pmax(-0.35, mp$b0 + as.vector(pm_all$Z2[va, , drop = FALSE] %*% mp$w)))))
+    }
+    cv_t <- -mean(stats::dnbinom(as.integer(train_df$tot_180), size = ev_oof$r_tot, mu = om1 + om2, log = TRUE))
+    if (cv_t < best_post_cv) { best_post_cv <- cv_t; best_l2p <- l2p }
+  }
+  m_post <- .d_fit_pois_resid(
+    rbind(pm_all$Z1, pm_all$Z2),
+    c(train_df$n180_1, train_df$n180_2),
+    log(pmax(0.02, c(ev_oof$e_m1, ev_oof$e_m2))),
+    l2 = best_l2p
+  )
+
   list(
-    name         = "h4b_unclamped_kdisp_and_form_sd",
+    name         = "h9_joint_sym_ridge_residual_head",
     pr_a         = pr_a,
     pr_b         = pr_b,
     kern_w       = best_kern,
@@ -263,7 +321,10 @@ fit_candidate <- function(train_df) {
     eta_scale    = best_es,
     k_disp_legs  = best_kd,
     sd_form_mult = best_sfm,
-    r_tot_mult   = best_rtm
+    r_tot_mult   = best_rtm,
+    pm_stats     = pm_all$stats,
+    m_post       = m_post,
+    best_l2p     = best_l2p
   )
 }
 
@@ -275,8 +336,18 @@ predict_candidate <- function(model, test_x) {
   r1 <- pmin(0.65, pmax(0.02, br$r1 * exp(s1)))
   r2 <- pmin(0.65, pmax(0.02, br$r2 * exp(s2)))
 
-  ev <- .d_eval_core(
+  ev0 <- .d_eval_core(
     test_x, r1, r2, model$b0, model$eta_scale,
+    model$k_disp_legs, model$sd_form_mult, model$r_tot_mult
+  )
+  pm <- .d_post_mats(test_x, r1, r2, ev0$e_m1, ev0$e_m2, model$pm_stats)
+  d1 <- pmin(0.35, pmax(-0.35, model$m_post$b0 + as.vector(pm$Z1 %*% model$m_post$w)))
+  d2 <- pmin(0.35, pmax(-0.35, model$m_post$b0 + as.vector(pm$Z2 %*% model$m_post$w)))
+  r1_f <- pmin(0.65, pmax(0.02, r1 * exp(d1)))
+  r2_f <- pmin(0.65, pmax(0.02, r2 * exp(d2)))
+
+  ev <- .d_eval_core(
+    test_x, r1_f, r2_f, model$b0, model$eta_scale,
     model$k_disp_legs, model$sd_form_mult, model$r_tot_mult
   )
   data.table::data.table(
