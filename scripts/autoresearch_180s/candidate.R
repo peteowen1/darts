@@ -1,13 +1,11 @@
 # ==============================================================================
 # candidate.R (EDITABLE during Darts 180s autoresearch)
 #
-# H3 (h3_evidence_gated_t19_f9_opp_tempo):
-#   Stacks an evidence-gated (w_ev = wsv / (wsv + 40)), L2-regularized Poisson
-#   log-rate residual (F9 bombing gap, scoring SD, CVA, 140+/visit density,
-#   T19 cover-shot switch share, 17x switch share, opponent avg/darts-won tempo,
-#   stage-vs-floor split, and format-length log(first_to)) on top of H2's
-#   pre-2025 calibrated DP leg-count + NB dispersion + GH form-shock engine,
-#   with L2 tuned strictly via 4-fold tournament-blocked CV on < 2025 PBP.
+# H4b (h4b_unclamped_kdisp_and_form_sd):
+#   Unclamps per-player conditional dispersion k_disp_legs (up to Poisson limit
+#   1500) and GH form-shock coupling sd_form_mult (down to 0.0) on pre-2025 OOF
+#   while preserving H3's bounded total-180s Law-of-Total-Variance r_tot_mult
+#   grid (0.75..2.50, r_tot <= 500) so leg-count variance is never collapsed.
 # ==============================================================================
 
 .d_clip_p <- function(p) pmin(1 - 1e-6, pmax(1e-6, as.numeric(p)))
@@ -84,7 +82,7 @@
   list(b0 = opt$par[1L], w = opt$par[-1L])
 }
 
-.d_eval_core <- function(df, r1, r2, b0, eta_scale, k_disp_legs, sd_form_mult, r_tot_mult) {
+.d_eval_core <- function(df, r1, r2, b0, eta_scale, k_disp_legs, sd_form_mult, r_tot_mult, lm_list = NULL) {
   n <- nrow(df)
   stage_m <- data.table::fifelse(df$is_stage == 1L & !df$is_sets, 1.05, 1.00)
   k_d     <- data.table::fifelse(df$is_sets, 30.0, k_disp_legs)
@@ -106,9 +104,13 @@
 
   for (g in seq_along(gh_z)) {
     z <- gh_z[g]; wg <- gh_w[g]
-    eta_g <- eta_v + form_sd_eff * z
-    lm_g  <- .dp_leg_moments_vec(stats::plogis(b0 + eta_g), stats::plogis(b0 - eta_g),
-                                 df$first_to, df$is_sets)
+    if (!is.null(lm_list)) {
+      lm_g <- lm_list[[g]]
+    } else {
+      eta_g <- eta_v + form_sd_eff * z
+      lm_g  <- .dp_leg_moments_vec(stats::plogis(b0 + eta_g), stats::plogis(b0 - eta_g),
+                                   df$first_to, df$is_sets)
+    }
     rf1 <- r1 * stage_m * exp( 0.55 * sd_form * z)
     rf2 <- r2 * stage_m * exp(-0.55 * sd_form * z)
     m1_g <- pmax(0.02, lm_g$mu * rf1)
@@ -219,11 +221,22 @@ fit_candidate <- function(train_df) {
     l2 = best_l2
   )
 
-  # Step 4: Calibrate k_disp_legs, sd_form_mult, r_tot_mult strictly on OOF rates
-  best_jll <- Inf; best_kd <- 8.0; best_sfm <- 1.0; best_rtm <- 1.0
-  for (kd in c(6.0, 10.0, 16.0, 25.0, 45.0)) {
-    for (sfm in c(0.6, 1.0, 1.3)) {
-      ev <- .d_eval_core(train_df, best_oof_r1, best_oof_r2, best_b0, best_es, kd, sfm, 1.0)
+  # Step 4: Calibrate k_disp_legs (unclamped up to Poisson limit), sd_form_mult (down to 0.0),
+  # and bounded r_tot_mult (preserving physical DP leg-count variance) strictly on OOF rates
+  gh_z <- c(-2.651961, -1.673552, -0.816288, 0.0, 0.816288, 1.673552, 2.651961)
+  msd_tr <- data.table::fifelse(train_df$is_sets, 0.35, 0.25)
+  sd_m_tr <- data.table::fifelse(train_df$is_sets, 0.60, 1.00)
+  fse_tr <- msd_tr * sd_m_tr
+  lm_list_tr <- lapply(gh_z, function(z) {
+    eta_g <- best_es * train_df$eta_skill + fse_tr * z
+    .dp_leg_moments_vec(stats::plogis(best_b0 + eta_g), stats::plogis(best_b0 - eta_g),
+                        train_df$first_to, train_df$is_sets)
+  })
+
+  best_jll <- Inf; best_kd <- 45.0; best_sfm <- 0.6; best_rtm <- 1.0
+  for (kd in c(15.0, 45.0, 120.0, 400.0, 1500.0)) {
+    for (sfm in c(0.0, 0.25, 0.55, 0.85)) {
+      ev <- .d_eval_core(train_df, best_oof_r1, best_oof_r2, best_b0, best_es, kd, sfm, 1.0, lm_list = lm_list_tr)
       ll_m <- mean(.d_ll_3way(train_df$most_180_outcome, ev$p1, ev$pt, ev$p2))
       for (rtm in c(0.75, 1.0, 1.35, 1.80, 2.50)) {
         ll_t <- -mean(stats::dnbinom(as.integer(train_df$tot_180),
@@ -238,7 +251,7 @@ fit_candidate <- function(train_df) {
   }
 
   list(
-    name         = "h3_evidence_gated_t19_f9_opp_tempo",
+    name         = "h4b_unclamped_kdisp_and_form_sd",
     pr_a         = pr_a,
     pr_b         = pr_b,
     kern_w       = best_kern,
