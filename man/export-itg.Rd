@@ -5,5 +5,5 @@
 \title{Export ITG / Cloudflare R2 Parquet Tables}
 \description{
 Writes clean, JS/hyparquet-safe parquet files (strict \code{int32} / \code{double} /
-\code{utf8} types — avoiding accidental \code{int64} BigInt issues in Observable JS).
+\code{utf8} types, avoiding accidental \code{int64} BigInt issues in Observable JS).
 }

@@ -2,7 +2,7 @@
 % Please edit documentation in R/total_180s.R
 \name{enrich_r1_props_total_180s}
 \alias{enrich_r1_props_total_180s}
-\title{Enrich an R1 match props table with Exact DP NB-GH Total 180s outputs}
+\title{Enrich an R1 match props table with Wave 2 H3 Total 180s & 3-Way Most 180s}
 \usage{
 enrich_r1_props_total_180s(
   r1_props,
@@ -12,7 +12,11 @@ enrich_r1_props_total_180s(
   as_of_date = NULL,
   first_to_sets = 3L,
   first_to_legs = 3L,
-  double_in = FALSE
+  double_in = FALSE,
+  model_180s = NULL,
+  player_180s_features = NULL,
+  visits = NULL,
+  is_stage = 1L
 )
 }
 \arguments{
@@ -25,22 +29,37 @@ enrich_r1_props_total_180s(
 
 \item{leg_model}{Optional \code{"darts_leg_model"} object from \code{\link[=fit_leg_model]{fit_leg_model()}}.}
 
-\item{as_of_date}{Optional cutoff date passed to \code{\link[=compute_pbp_180_rates_2h]{compute_pbp_180_rates_2h()}}.}
+\item{as_of_date}{Optional cutoff date passed to \code{\link[=compute_player_180s_features]{compute_player_180s_features()}}.}
 
 \item{first_to_sets}{Sets required to win (default \code{3L} for WC R1).}
 
 \item{first_to_legs}{Legs per set (default \code{3L}).}
 
 \item{double_in}{Logical; \code{TRUE} for Double-In formats (default \code{FALSE}).}
+
+\item{model_180s}{Optional \code{"darts_180s_h3_model"} object from
+\code{\link[=fit_180s_model_h3]{fit_180s_model_h3()}} (defaults to \code{MODEL_180S_H3_DEFAULTS}).}
+
+\item{player_180s_features}{Optional precomputed tibble from
+\code{\link[=compute_player_180s_features]{compute_player_180s_features()}}.}
+
+\item{visits}{Optional visit-level PBP table passed to
+\code{\link[=compute_player_180s_features]{compute_player_180s_features()}} if \code{match_pbp} lacks T19 columns.}
+
+\item{is_stage}{Integer \code{1L} for TV/stage events (default \code{1L}).}
 }
 \value{
-Updated \code{r1_props} tibble with DP NB-GH Total 180s columns attached.
+Updated \code{r1_props} tibble with Wave 2 H3 Total 180s & Most 180s columns.
 }
 \description{
-Computes 2-horizon (60d/240d) DartConnect PBP 180s/leg rates and evaluates
-\code{\link[=predict_total_180s_dp_nb_gh]{predict_total_180s_dp_nb_gh()}} for every matchup row in \code{r1_props},
-exporting \code{exp_180_p1}, \code{exp_180_p2}, \code{exp_180_total},
-\code{p_tot_180_o35}..\code{p_tot_180_o115}, \code{p1_180_rate_per_leg},
-\code{p2_180_rate_per_leg}, \code{p1_pbp_wl_f}, \code{p2_pbp_wl_f}, \code{exp_legs_dp}, and
-\code{total_180s_model_version = "dp_nb_gh_v29"}.
+Evaluates the Wave 2 H3 champion (\code{h2_disp_k_b0_and_form_calib} +
+\code{h3_evidence_gated_t19_f9_opp_tempo}) via \code{\link[=predict_180s_h3_matchup]{predict_180s_h3_matchup()}} for
+every matchup row in \code{r1_props}, exporting \code{exp_180_p1}, \code{exp_180_p2},
+\code{exp_180_total}, \code{r_tot_180}, \code{p_tot_180_o35}..\code{p_tot_180_o115},
+\code{p_most_180_1}, \code{p_most_180_tie}, \code{p_most_180_2}, \code{p1_180_rate_per_leg},
+\code{p2_180_rate_per_leg}, \code{p1_180_rate_base}, \code{p2_180_rate_base},
+\code{p1_pbp_wl_f}, \code{p2_pbp_wl_f}, \code{p1_pbp_wl_h3}, \code{p2_pbp_wl_h3}, \code{exp_legs_dp},
+\code{total_180s_model_version = "dp_nb_gh_v29"} (backward-compatible lineage
+token), \code{model_180s_version = "h3_evidence_gated_t19_f9_opp_tempo"}, and
+\code{engine = "h3_evidence_gated_t19_f9_opp_tempo"}.
 }

@@ -17,29 +17,37 @@ TOTAL_180S_FORMAT_DEFAULTS <- list(
   WGP_DIDO = list(stage_m = 0.80, k_disp = 30.0)
 )
 
-#' Canonical model identifier for Wave 2 H3 180s champion
+#' Canonical model identifier for Wave 3 180s champion
 #' @keywords internal
-MODEL_180S_H3_VERSION <- "h3_evidence_gated_t19_f9_opp_tempo"
+MODEL_180S_H3_VERSION <- "m37c_player_vol_disp_opp_x_3da"
 
-#' Ordered 10-feature vector for the H3 evidence-gated Poisson log-rate residual
+#' Ordered 10-feature vector for the stage-1 evidence-gated Poisson log-rate residual
 #' @keywords internal
 MODEL_180S_H3_FEATURES <- c(
   "ev_f9_gap", "ev_ssd", "ev_cva", "ev_r140", "ev_t19",
   "ev_17x", "opp_avg", "opp_dw", "stg_180_eb", "log_ft"
 )
 
-#' Locked pre-2025 OOS-verified default parameters for H3 180s engine
+#' Ordered 10-feature vector for the Wave 3 symmetric post-DP Poisson ridge head
+#' @keywords internal
+MODEL_180S_POST_FEATURES <- c(
+  "log_r_ratio", "eta_signed", "eta_abs", "log_em_tot",
+  "mom_own", "mom_opp", "vol_own", "vol_opp",
+  "opp_press_x_3da", "win_share_asym"
+)
+
+#' Locked pre-2025 OOS-verified default parameters for Wave 3 180s engine
 #'
 #' Fitted strictly on < 2025 DartConnect PBP (n = 3,821) and validated on the
 #' locked 2025-2026 OOS holdout (n = 11,102 matches across 305 tournaments):
-#' Joint LL 1.52498 -> 1.51779 (-0.00719 LL, p < 0.0001), Total 180s NB NLL
-#' 2.05156 -> 2.03827 (-0.01330 LL), 3-Way Most 180s LL 0.99840 -> 0.99731
-#' (p = 0.0025).
+#' Joint LL 1.52498 -> 1.51747 (-0.00751 LL vs baseline, -0.00032 vs Wave 2 H3,
+#' p < 0.0001), Total 180s NB NLL 2.05156 -> 2.03817 (-0.01339 LL), 3-Way Most
+#' 180s LL 0.99840 -> 0.99676 (-0.00164 LL, p = 0.0030).
 #' @keywords internal
 MODEL_180S_H3_DEFAULTS <- structure(
   list(
-    name = "h3_evidence_gated_t19_f9_opp_tempo",
-    model_version = "h3_evidence_gated_t19_f9_opp_tempo",
+    name = "m37c_player_vol_disp_opp_x_3da",
+    model_version = "m37c_player_vol_disp_opp_x_3da",
     pr_a = -6.87120693,
     pr_b = 0.05983199,
     kern_w = c(0.0, 0.4, 0.0, 0.6),
@@ -62,10 +70,28 @@ MODEL_180S_H3_DEFAULTS <- structure(
     best_l2 = 4000.0,
     b0 = 0.45,
     eta_scale = 0.80,
-    k_disp_legs = 45.0,
+    k_disp_legs = 1500.0,
     k_disp_sets = 30.0,
-    sd_form_mult = 0.60,
-    r_tot_mult = 2.50
+    sd_form_mult = 0.0,
+    r_tot_mult = 2.50,
+    nv_visits = 5.0,
+    vol_disp_alpha = -1.50,
+    pm_stats = list(
+      sd_ = stats::setNames(
+        c(0.35716904, 0.42452084, 0.24675224, 0.19749346, 1.02705850,
+          1.02705850, 0.65224745, 0.65224745, 0.60272534, 0.10217503),
+        MODEL_180S_POST_FEATURES
+      )
+    ),
+    m_post = list(
+      b0 = 0.00213922,
+      w = stats::setNames(
+        c(-0.00173640, -0.00081101, 0.00107444, -0.00081920, 0.00321632,
+          -0.00058754, -0.00007141, 0.00021382, 0.00047889, -0.00071492),
+        MODEL_180S_POST_FEATURES
+      )
+    ),
+    best_l2p = 60000.0
   ),
   class = "darts_180s_h3_model"
 )
@@ -671,6 +697,175 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
   )
 }
 
+.h3_dp_leg_dists_vec <- function(ph1_v,
+                                 ph2_v,
+                                 ft_v,
+                                 is_sets_v,
+                                 first_to_legs = 3L,
+                                 round_ph = TRUE,
+                                 cache_env = NULL) {
+  n <- length(ph1_v)
+  ph1_c <- pmin(0.96, pmax(0.04, as.numeric(ph1_v)))
+  ph2_c <- pmin(0.96, pmax(0.04, as.numeric(ph2_v)))
+  if (isTRUE(round_ph)) {
+    ph1_c <- round(ph1_c, 3L)
+    ph2_c <- round(ph2_c, 3L)
+  }
+  ft_i <- as.integer(ft_v)
+  is_s <- as.logical(is_sets_v)
+  ftl <- max(2L, as.integer(first_to_legs))
+
+  if (n == 1L && !isTRUE(round_ph)) {
+    ld <- dp_match_legs_dist(ph1_c[1L], ph2_c[1L], first_to = ft_i[1L], is_sets = is_s[1L], first_to_legs = ftl)
+    pr <- ld$prob / sum(ld$prob)
+    m <- sum(ld$legs * pr)
+    v <- sum(((ld$legs - m)^2) * pr)
+    nz <- which(pr > 1e-4)
+    p_nz <- pr[nz]
+    p_nz <- p_nz / sum(p_nz)
+    return(list(mu = m, var = v, m_idx = 1L, u_dist = list(list(legs = ld$legs[nz], prob = p_nz))))
+  }
+
+  keys <- paste(ft_i, as.integer(is_s), ftl, ph1_c, ph2_c, sep = "_")
+  ukeys <- unique(keys)
+  u_mu <- numeric(length(ukeys))
+  u_va <- numeric(length(ukeys))
+  u_dist <- vector("list", length(ukeys))
+  first_idx <- match(ukeys, keys)
+
+  for (j in seq_along(ukeys)) {
+    ky <- ukeys[j]
+    if (!is.null(cache_env) && exists(ky, envir = cache_env, inherits = FALSE)) {
+      hit <- get(ky, envir = cache_env, inherits = FALSE)
+      u_mu[j] <- hit$mu
+      u_va[j] <- hit$var
+      u_dist[[j]] <- hit$dist
+    } else {
+      i <- first_idx[j]
+      ld <- dp_match_legs_dist(ph1_c[i], ph2_c[i], first_to = ft_i[i], is_sets = is_s[i], first_to_legs = ftl)
+      pr <- ld$prob / sum(ld$prob)
+      m <- sum(ld$legs * pr)
+      v <- sum(((ld$legs - m)^2) * pr)
+      nz <- which(pr > 1e-4)
+      p_nz <- pr[nz]
+      p_nz <- p_nz / sum(p_nz)
+      dst <- list(legs = ld$legs[nz], prob = p_nz)
+      u_mu[j] <- m
+      u_va[j] <- v
+      u_dist[[j]] <- dst
+      if (!is.null(cache_env)) assign(ky, list(mu = m, var = v, dist = dst), envir = cache_env)
+    }
+  }
+  m_idx <- match(keys, ukeys)
+  list(mu = u_mu[m_idx], var = u_va[m_idx], m_idx = m_idx, u_dist = u_dist)
+}
+
+.h3_3way_exact_L <- function(r1_v, r2_v, dp_obj, nv_visits = 5.0, k_d = 1500.0, kmax_cap = 140L) {
+  n <- length(r1_v)
+  u_len <- vapply(dp_obj$u_dist, function(x) length(x$legs), integer(1L))
+  r_len <- u_len[dp_obj$m_idx]
+  row_i <- rep.int(seq_len(n), r_len)
+  u_L <- lapply(dp_obj$u_dist, `[[`, "legs")
+  u_P <- lapply(dp_obj$u_dist, `[[`, "prob")
+  L_all <- unlist(u_L[dp_obj$m_idx], use.names = FALSE)
+  P_all <- unlist(u_P[dp_obj$m_idx], use.names = FALSE)
+
+  p3_out <- matrix(0.0, nrow = n, ncol = 3L)
+  uL_vals <- sort(unique(L_all))
+  for (Lv in uL_vals) {
+    sel <- which(L_all == Lv)
+    ri <- row_i[sel]
+    wi <- P_all[sel]
+    m1 <- pmax(0.02, Lv * r1_v[ri])
+    m2 <- pmax(0.02, Lv * r2_v[ri])
+    m_max <- max(m1, m2)
+    KMAX <- max(20L, min(as.integer(kmax_cap), as.integer(ceiling(m_max + 6.0 * sqrt(m_max + 1.0)))))
+    kk <- 0:KMAX
+    ns <- length(ri)
+    if (is.finite(nv_visits)) {
+      sz <- max(1L, as.integer(round(nv_visits * Lv)))
+      pr1 <- pmin(0.95, pmax(1e-5, m1 / sz))
+      pr2 <- pmin(0.95, pmax(1e-5, m2 / sz))
+      p1_m <- matrix(stats::dbinom(rep(kk, each = ns), size = sz, prob = rep(pr1, times = KMAX + 1L)), nrow = ns)
+      p2_m <- matrix(stats::dbinom(rep(kk, each = ns), size = sz, prob = rep(pr2, times = KMAX + 1L)), nrow = ns)
+    } else if (all(k_d >= 1000.0)) {
+      p1_m <- matrix(stats::dpois(rep(kk, each = ns), lambda = rep(m1, times = KMAX + 1L)), nrow = ns)
+      p2_m <- matrix(stats::dpois(rep(kk, each = ns), lambda = rep(m2, times = KMAX + 1L)), nrow = ns)
+    } else {
+      kv <- if (length(k_d) == 1L) rep(k_d, ns) else k_d[ri]
+      p1_m <- matrix(stats::dnbinom(rep(kk, each = ns), size = rep(kv, times = KMAX + 1L), mu = rep(m1, times = KMAX + 1L)), nrow = ns)
+      p2_m <- matrix(stats::dnbinom(rep(kk, each = ns), size = rep(kv, times = KMAX + 1L), mu = rep(m2, times = KMAX + 1L)), nrow = ns)
+    }
+    p1_m <- p1_m / pmax(1e-15, rowSums(p1_m))
+    p2_m <- p2_m / pmax(1e-15, rowSums(p2_m))
+    pt <- rowSums(p1_m * p2_m)
+    if (ns == 1L) {
+      cdf2 <- c(0.0, cumsum(p2_m[1L, -(KMAX + 1L)]))
+      pw1 <- sum(p1_m[1L, ] * cdf2)
+    } else {
+      cdf2 <- cbind(0.0, t(apply(p2_m[, -(KMAX + 1L), drop = FALSE], 1L, cumsum)))
+      pw1 <- rowSums(p1_m * cdf2)
+    }
+    pw2 <- pmax(0.0, 1.0 - pw1 - pt)
+    p3_out[ri, 1L] <- p3_out[ri, 1L] + wi * pw1
+    p3_out[ri, 2L] <- p3_out[ri, 2L] + wi * pt
+    p3_out[ri, 3L] <- p3_out[ri, 3L] + wi * pw2
+  }
+  p3_out
+}
+
+.h3_post_mats <- function(df, r1, r2, e_m1, e_m2, stats_obj = NULL) {
+  get_col <- function(nm, fb) {
+    if (nm %in% names(df)) as.numeric(df[[nm]]) else fb
+  }
+  mk <- function(r_own, r_opp, em_own, em_opp, eta_s, pfx, opp) {
+    a_own_raw <- as.numeric(df[[paste0(pfx, "avg_skill")]])
+    a_opp_raw <- as.numeric(df[[paste0(opp, "avg_skill")]])
+    af_own <- get_col(paste0(pfx, "avg_fast"), a_own_raw)
+    as_own <- get_col(paste0(pfx, "avg_slow"), a_own_raw)
+    af_opp <- get_col(paste0(opp, "avg_fast"), a_opp_raw)
+    as_opp <- get_col(paste0(opp, "avg_slow"), a_opp_raw)
+    v_own <- get_col(paste0(pfx, "vol_sd"), rep(5.8, nrow(df)))
+    v_opp <- get_col(paste0(opp, "vol_sd"), rep(5.8, nrow(df)))
+    a_own <- a_own_raw - 88.0
+    a_opp <- a_opp_raw - 88.0
+    cbind(
+      log_r_ratio     = log(pmax(0.02, r_own) / pmax(0.02, r_opp)),
+      eta_signed      = eta_s,
+      eta_abs         = abs(eta_s),
+      log_em_tot      = log(pmax(0.1, em_own + em_opp) / 4.2),
+      mom_own         = af_own - as_own,
+      mom_opp         = af_opp - as_opp,
+      vol_own         = v_own - 5.8,
+      vol_opp         = v_opp - 5.8,
+      opp_press_x_3da = (a_own * a_opp) / 25.0,
+      win_share_asym  = stats::plogis(eta_s) - 0.5
+    )
+  }
+  eta_v <- as.numeric(df$eta_skill)
+  Z1 <- mk(r1, r2, e_m1, e_m2,  eta_v, "p1_", "p2_")
+  Z2 <- mk(r2, r1, e_m2, e_m1, -eta_v, "p2_", "p1_")
+  p <- ncol(Z1)
+  if (is.null(stats_obj)) {
+    Zb <- rbind(Z1, Z2)
+    sd_ <- vapply(seq_len(p), function(j) {
+      ok <- is.finite(Zb[, j])
+      s <- if (sum(ok) > 10L) stats::sd(Zb[ok, j]) else 1.0
+      if (!is.finite(s) || s < 1e-6) 1.0 else s
+    }, numeric(1L))
+    names(sd_) <- colnames(Z1)
+    stats_obj <- list(sd_ = sd_)
+  }
+  sd_vec <- as.numeric(stats_obj$sd_)
+  Z1[!is.finite(Z1)] <- 0.0
+  Z2[!is.finite(Z2)] <- 0.0
+  Z1 <- sweep(Z1, 2L, sd_vec, "/")
+  Z2 <- sweep(Z2, 2L, sd_vec, "/")
+  Z1[] <- pmax(-4.0, pmin(4.0, Z1))
+  Z2[] <- pmax(-4.0, pmin(4.0, Z2))
+  list(Z1 = Z1, Z2 = Z2, stats = stats_obj)
+}
+
 .h3_eval_core <- function(df,
                           r1,
                           r2,
@@ -680,12 +875,15 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
                           sd_form_mult,
                           r_tot_mult,
                           k_disp_sets = 30.0,
+                          nv_visits = 5.0,
+                          vol_disp_alpha = 0.0,
                           double_in_v = NULL,
                           first_to_legs = 3L,
                           round_ph = TRUE,
                           lm_list = NULL,
                           cache_env = NULL,
-                          kmax = 35L) {
+                          kmax = 140L,
+                          need_3way = TRUE) {
   n <- nrow(df)
   is_sets_v <- as.logical(df$is_sets)
   is_dido <- if (!is.null(double_in_v)) rep_len(as.logical(double_in_v), n) else rep(FALSE, n)
@@ -718,6 +916,7 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
   e_cond_var <- numeric(n)
   p3_acc <- matrix(0.0, nrow = n, ncol = 3L)
   eta_v <- as.numeric(eta_scale) * as.numeric(df$eta_skill)
+  use_exact_L <- is.null(lm_list) || (!is.null(lm_list[[1L]]$u_dist))
 
   for (g in seq_along(gh_z)) {
     z <- gh_z[g]
@@ -726,7 +925,7 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
       lm_g <- lm_list[[g]]
     } else {
       eta_g <- eta_v + form_sd_eff * z
-      lm_g <- .h3_dp_leg_moments_vec(
+      lm_g <- .h3_dp_leg_dists_vec(
         stats::plogis(b0 + eta_g), stats::plogis(b0 - eta_g),
         df$first_to, is_sets_v,
         first_to_legs = first_to_legs, round_ph = round_ph, cache_env = cache_env
@@ -746,19 +945,32 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
     e_tot <- e_tot + wg * mt_g
     e_tot2 <- e_tot2 + wg * (mt_g^2)
     e_cond_var <- e_cond_var + wg * cond_var_g
-    p3_acc <- p3_acc + wg * .h3_nb_3way_vec(m1_g, m2_g, k_d, kmax = kmax)
+    if (isTRUE(need_3way)) {
+      if (use_exact_L) {
+        p3_acc <- p3_acc + wg * .h3_3way_exact_L(rf1, rf2, lm_g, nv_visits = nv_visits, k_d = k_d, kmax_cap = kmax)
+      } else {
+        p3_acc <- p3_acc + wg * .h3_nb_3way_vec(m1_g, m2_g, k_d, kmax = kmax)
+      }
+    }
   }
 
   var_tot <- e_cond_var + pmax(0.0, e_tot2 - e_tot^2)
-  r_tot <- pmin(500.0, pmax(0.5, as.numeric(r_tot_mult) * (e_tot^2) / pmax(1e-4, var_tot - e_tot)))
-  p3_acc <- p3_acc / pmax(1e-15, rowSums(p3_acc))
-  p1 <- .h3_clip_p(p3_acc[, 1L])
-  pt <- .h3_clip_p(p3_acc[, 2L])
-  p2 <- .h3_clip_p(p3_acc[, 3L])
-  ps <- p1 + pt + p2
-  p1 <- p1 / ps
-  pt <- pt / ps
-  p2 <- p2 / ps
+  vol_sc <- pmax(0.5, pmin(2.0, as.numeric(df$vol_mult)))^as.numeric(vol_disp_alpha)
+  r_tot <- pmin(500.0, pmax(0.5, as.numeric(r_tot_mult) * vol_sc * (e_tot^2) / pmax(1e-4, var_tot - e_tot)))
+  if (isTRUE(need_3way)) {
+    p3_acc <- p3_acc / pmax(1e-15, rowSums(p3_acc))
+    p1 <- .h3_clip_p(p3_acc[, 1L])
+    pt <- .h3_clip_p(p3_acc[, 2L])
+    p2 <- .h3_clip_p(p3_acc[, 3L])
+    ps <- p1 + pt + p2
+    p1 <- p1 / ps
+    pt <- pt / ps
+    p2 <- p2 / ps
+  } else {
+    p1 <- rep(1.0 / 3.0, n)
+    pt <- rep(1.0 / 3.0, n)
+    p2 <- rep(1.0 / 3.0, n)
+  }
 
   list(
     e_legs = e_legs, e_tot = e_tot, e_m1 = e_m1, e_m2 = e_m2,
@@ -883,7 +1095,10 @@ build_180s_h3_training_data <- function(all_matches,
     nd <- length(ds)
     h <- am_split[[pk]]
     if (is.null(h) || nrow(h) == 0L) {
-      return(data.table::data.table(player_key = pk, match_date = ds, avg_skill = 83.0, vol_sd = 5.8))
+      return(data.table::data.table(
+        player_key = pk, match_date = ds,
+        avg_fast = 83.0, avg_slow = 83.0, avg_skill = 83.0, vol_sd = 5.8
+      ))
     }
     hd <- as.numeric(h$match_date)
     nh <- nrow(h)
@@ -891,7 +1106,7 @@ build_180s_h3_training_data <- function(all_matches,
     f_num <- 0.0; f_den <- 0.0; s_num <- 0.0; s_den <- 0.0
     v_sum <- 0.0; v_sq <- 0.0; v_den <- 0.0
     n_tot <- 0.0; last_d <- hd[1L]
-    out_sk <- numeric(nd); out_vs <- numeric(nd)
+    out_af <- numeric(nd); out_as <- numeric(nd); out_sk <- numeric(nd); out_vs <- numeric(nd)
     j <- 1L
     for (i in seq_len(nd)) {
       d_cur <- td[i]
@@ -914,6 +1129,8 @@ build_180s_h3_training_data <- function(all_matches,
         df_w <- 0.5^(gap_t / 40.0); ds_w <- 0.5^(gap_t / 200.0); dv_w <- 0.5^(gap_t / 365.0)
         af <- (f_num * df_w + 4.0 * 83.0) / (f_den * df_w + 4.0)
         as_ <- (s_num * ds_w + 6.0 * 83.0) / (s_den * ds_w + 6.0)
+        out_af[i] <- af
+        out_as[i] <- as_
         out_sk[i] <- 0.35 * af + 0.65 * as_
         vd <- v_den * dv_w
         if (vd >= 2.0) {
@@ -924,11 +1141,16 @@ build_180s_h3_training_data <- function(all_matches,
           out_vs[i] <- 5.8
         }
       } else {
+        out_af[i] <- 83.0
+        out_as[i] <- 83.0
         out_sk[i] <- 83.0
         out_vs[i] <- 5.8
       }
     }
-    data.table::data.table(player_key = pk, match_date = ds, avg_skill = out_sk, vol_sd = out_vs)
+    data.table::data.table(
+      player_key = pk, match_date = ds,
+      avg_fast = out_af, avg_slow = out_as, avg_skill = out_sk, vol_sd = out_vs
+    )
   })
   rat_dt <- data.table::rbindlist(rat_rows)
 
@@ -1169,49 +1391,95 @@ fit_180s_model_h3 <- function(train_df) {
     l2 = best_l2
   )
 
-  # Step 4: Precompute GH DP leg moments once, then calibrate (k_disp_legs, sd_form_mult, r_tot_mult) on OOF rates
+  # Step 4: Precompute exact GH DP leg distributions once, then calibrate exact DP leg-PMF
+  # finite-visit Binomial nv_visits, sd_form_mult, bounded LTV r_tot_mult, and player-vol
+  # dispersion exponent vol_disp_alpha strictly on OOF rates
   gh_z <- c(-2.651961, -1.673552, -0.816288, 0.0, 0.816288, 1.673552, 2.651961)
   is_sets_v <- as.logical(tr_dt$is_sets)
   msd_v <- data.table::fifelse(is_sets_v, 0.35, 0.25)
   sd_m_v <- data.table::fifelse(is_sets_v, 0.60, 1.00)
   form_sd_eff_v <- msd_v * sd_m_v
   eta_v <- best_es * tr_dt$eta_skill
+  dp_dist_cache <- new.env(hash = TRUE, parent = emptyenv())
   lm_precomp <- lapply(gh_z, function(z) {
     eta_g <- eta_v + form_sd_eff_v * z
-    .h3_dp_leg_moments_vec(
+    .h3_dp_leg_dists_vec(
       stats::plogis(best_b0 + eta_g), stats::plogis(best_b0 - eta_g),
       tr_dt$first_to, is_sets_v,
-      cache_env = dp_cache
+      cache_env = dp_dist_cache
     )
   })
 
   best_jll <- Inf
-  best_kd <- 8.0
-  best_sfm <- 1.0
-  best_rtm <- 1.0
-  for (kd in c(6.0, 10.0, 16.0, 25.0, 45.0)) {
-    for (sfm in c(0.6, 1.0, 1.3)) {
+  best_kd <- 1500.0
+  best_sfm <- 0.0
+  best_rtm <- 2.5
+  best_nv <- 5.0
+  best_vda <- 0.0
+  vol_tr <- pmax(0.5, pmin(2.0, as.numeric(tr_dt$vol_mult)))
+  for (nv in c(Inf, 8.0, 5.0, 3.5)) {
+    for (sfm in c(0.0, 0.25, 0.55)) {
       ev <- .h3_eval_core(
-        tr_dt, best_oof_r1, best_oof_r2, best_b0, best_es, kd, sfm, 1.0,
-        lm_list = lm_precomp
+        tr_dt, best_oof_r1, best_oof_r2, best_b0, best_es, 1500.0, sfm, 1.0,
+        nv_visits = nv, vol_disp_alpha = 0.0,
+        lm_list = lm_precomp, need_3way = TRUE
       )
       ll_m <- mean(.h3_ll_3way(tr_dt$most_180_outcome, ev$p1, ev$pt, ev$p2))
       for (rtm in c(0.75, 1.0, 1.35, 1.80, 2.50)) {
-        ll_t <- -mean(stats::dnbinom(
-          as.integer(tr_dt$tot_180),
-          size = pmin(500.0, pmax(0.5, ev$r_tot * rtm)),
-          mu = ev$e_tot, log = TRUE
-        ))
-        jll <- 0.5 * (ll_t + ll_m)
-        if (jll < best_jll) {
-          best_jll <- jll
-          best_kd <- kd
-          best_sfm <- sfm
-          best_rtm <- rtm
+        for (vda in c(-1.5, -0.75, 0.0, 0.75)) {
+          ll_t <- -mean(stats::dnbinom(
+            as.integer(tr_dt$tot_180),
+            size = pmin(500.0, pmax(0.5, ev$r_tot * rtm * (vol_tr^vda))),
+            mu = ev$e_tot, log = TRUE
+          ))
+          jll <- 0.5 * (ll_t + ll_m)
+          if (jll < best_jll) {
+            best_jll <- jll
+            best_nv <- nv
+            best_sfm <- sfm
+            best_rtm <- rtm
+            best_vda <- vda
+          }
         }
       }
     }
   }
+
+  # Step 5: Symmetric (k1 <-> k2 exchangeable) L2 Poisson ridge post-DP residual head
+  ev_oof <- .h3_eval_core(
+    tr_dt, best_oof_r1, best_oof_r2, best_b0, best_es, best_kd, best_sfm, best_rtm,
+    nv_visits = best_nv, vol_disp_alpha = best_vda,
+    lm_list = lm_precomp, need_3way = FALSE
+  )
+  pm_all <- .h3_post_mats(tr_dt, best_oof_r1, best_oof_r2, ev_oof$e_m1, ev_oof$e_m2, NULL)
+  best_l2p <- 10000.0
+  best_post_cv <- Inf
+  for (l2p in c(200.0, 1000.0, 4000.0, 15000.0, 60000.0)) {
+    om1 <- numeric(nrow(tr_dt))
+    om2 <- numeric(nrow(tr_dt))
+    for (f in 1:4) {
+      va <- which(fold_id == f)
+      tr_i <- which(fold_id != f)
+      if (length(va) == 0L || length(tr_i) == 0L) next
+      Xp <- rbind(pm_all$Z1[tr_i, , drop = FALSE], pm_all$Z2[tr_i, , drop = FALSE])
+      yp <- c(tr_dt$n180_1[tr_i], tr_dt$n180_2[tr_i])
+      offp <- log(pmax(0.02, c(ev_oof$e_m1[tr_i], ev_oof$e_m2[tr_i])))
+      mp <- .h3_fit_pois_resid(Xp, yp, offp, l2 = l2p)
+      om1[va] <- pmax(0.02, ev_oof$e_m1[va] * exp(pmin(0.35, pmax(-0.35, mp$b0 + as.vector(pm_all$Z1[va, , drop = FALSE] %*% mp$w)))))
+      om2[va] <- pmax(0.02, ev_oof$e_m2[va] * exp(pmin(0.35, pmax(-0.35, mp$b0 + as.vector(pm_all$Z2[va, , drop = FALSE] %*% mp$w)))))
+    }
+    cv_t <- -mean(stats::dnbinom(as.integer(tr_dt$tot_180), size = ev_oof$r_tot, mu = om1 + om2, log = TRUE))
+    if (cv_t < best_post_cv) {
+      best_post_cv <- cv_t
+      best_l2p <- l2p
+    }
+  }
+  m_post <- .h3_fit_pois_resid(
+    rbind(pm_all$Z1, pm_all$Z2),
+    c(tr_dt$n180_1, tr_dt$n180_2),
+    log(pmax(0.02, c(ev_oof$e_m1, ev_oof$e_m2))),
+    l2 = best_l2p
+  )
 
   structure(
     list(
@@ -1230,6 +1498,11 @@ fit_180s_model_h3 <- function(train_df) {
       k_disp_sets = 30.0,
       sd_form_mult = best_sfm,
       r_tot_mult = best_rtm,
+      nv_visits = best_nv,
+      vol_disp_alpha = best_vda,
+      pm_stats = pm_all$stats,
+      m_post = m_post,
+      best_l2p = best_l2p,
       n_train = as.integer(nrow(tr_dt)),
       train_date_min = if ("match_date" %in% names(tr_dt)) format(min(tr_dt$match_date), "%Y-%m-%d") else NA_character_,
       train_date_max = if ("match_date" %in% names(tr_dt)) format(max(tr_dt$match_date), "%Y-%m-%d") else NA_character_,
@@ -1239,7 +1512,7 @@ fit_180s_model_h3 <- function(train_df) {
   )
 }
 
-#' Batch Predict Total 180s & 3-Way Most 180s via the Wave 2 H3 Model
+#' Batch Predict Total 180s & 3-Way Most 180s via the Wave 3 180s Model
 #'
 #' Vectorized batch predictor maintaining bit-for-bit parity with
 #' `scripts/autoresearch_180s/candidate.R`.
@@ -1248,7 +1521,7 @@ fit_180s_model_h3 <- function(train_df) {
 #'   (defaults to `MODEL_180S_H3_DEFAULTS`).
 #' @param newdata Pairwise feature table matching [build_180s_h3_training_data()].
 #' @param first_to_legs Legs per set for set-play rows (default `3L`).
-#' @param kmax Maximum count support for exact 3-way NB comparison (default `35L`).
+#' @param kmax Maximum count support cap for exact 3-way comparison (default `140L`).
 #' @return A `data.table` with `match_id`, `exp_tot_180`, `exp_180_1`,
 #'   `exp_180_2`, `r_tot`, `p_most_1`, `p_most_tie`, `p_most_2`, `r1_adj`,
 #'   `r2_adj`, and `exp_legs`.
@@ -1256,7 +1529,7 @@ fit_180s_model_h3 <- function(train_df) {
 predict_180s_h3_batch <- function(model = NULL,
                                   newdata,
                                   first_to_legs = 3L,
-                                  kmax = 35L) {
+                                  kmax = 140L) {
   mod <- model %||% MODEL_180S_H3_DEFAULTS
   nx <- data.table::as.data.table(newdata)
   br <- .h3_base_rates(nx, mod$pr_a, mod$pr_b, mod$kern_w, mod$prior_legs)
@@ -1266,6 +1539,51 @@ predict_180s_h3_batch <- function(model = NULL,
   r1 <- pmin(0.65, pmax(0.02, br$r1 * exp(s1)))
   r2 <- pmin(0.65, pmax(0.02, br$r2 * exp(s2)))
 
+  nv_use <- mod$nv_visits %||% 5.0
+  vda_use <- mod$vol_disp_alpha %||% 0.0
+  dido_v <- if ("double_in" %in% names(nx)) nx$double_in else NULL
+
+  gh_z <- c(-2.651961, -1.673552, -0.816288, 0.0, 0.816288, 1.673552, 2.651961)
+  is_sets_v <- as.logical(nx$is_sets)
+  is_dido_v <- if (!is.null(dido_v)) rep_len(as.logical(dido_v), nrow(nx)) else rep(FALSE, nrow(nx))
+  msd_v <- data.table::fifelse(is_sets_v, 0.35, 0.25)
+  sd_m_v <- data.table::fifelse(is_sets_v & !is_dido_v, 0.60, 1.00)
+  fse_v <- msd_v * sd_m_v
+  eta_v <- as.numeric(mod$eta_scale) * as.numeric(nx$eta_skill)
+  dp_cache <- new.env(hash = TRUE, parent = emptyenv())
+  lm_list_te <- lapply(gh_z, function(z) {
+    eta_g <- eta_v + fse_v * z
+    .h3_dp_leg_dists_vec(
+      stats::plogis(mod$b0 + eta_g), stats::plogis(mod$b0 - eta_g),
+      nx$first_to, is_sets_v,
+      first_to_legs = first_to_legs, cache_env = dp_cache
+    )
+  })
+
+  if (!is.null(mod$m_post) && !is.null(mod$pm_stats)) {
+    ev0 <- .h3_eval_core(
+      nx, r1, r2,
+      b0 = mod$b0,
+      eta_scale = mod$eta_scale,
+      k_disp_legs = mod$k_disp_legs,
+      sd_form_mult = mod$sd_form_mult,
+      r_tot_mult = mod$r_tot_mult,
+      k_disp_sets = mod$k_disp_sets %||% 30.0,
+      nv_visits = nv_use,
+      vol_disp_alpha = vda_use,
+      double_in_v = dido_v,
+      first_to_legs = first_to_legs,
+      lm_list = lm_list_te,
+      kmax = kmax,
+      need_3way = FALSE
+    )
+    pm <- .h3_post_mats(nx, r1, r2, ev0$e_m1, ev0$e_m2, mod$pm_stats)
+    d1 <- pmin(0.35, pmax(-0.35, mod$m_post$b0 + as.vector(pm$Z1 %*% as.numeric(mod$m_post$w))))
+    d2 <- pmin(0.35, pmax(-0.35, mod$m_post$b0 + as.vector(pm$Z2 %*% as.numeric(mod$m_post$w))))
+    r1 <- pmin(0.65, pmax(0.02, r1 * exp(d1)))
+    r2 <- pmin(0.65, pmax(0.02, r2 * exp(d2)))
+  }
+
   ev <- .h3_eval_core(
     nx, r1, r2,
     b0 = mod$b0,
@@ -1274,9 +1592,13 @@ predict_180s_h3_batch <- function(model = NULL,
     sd_form_mult = mod$sd_form_mult,
     r_tot_mult = mod$r_tot_mult,
     k_disp_sets = mod$k_disp_sets %||% 30.0,
-    double_in_v = if ("double_in" %in% names(nx)) nx$double_in else NULL,
+    nv_visits = nv_use,
+    vol_disp_alpha = vda_use,
+    double_in_v = dido_v,
     first_to_legs = first_to_legs,
-    kmax = kmax
+    lm_list = lm_list_te,
+    kmax = kmax,
+    need_3way = TRUE
   )
   data.table::data.table(
     match_id    = if ("match_id" %in% names(nx)) as.character(nx$match_id) else as.character(seq_len(nrow(nx))),
@@ -1580,6 +1902,8 @@ predict_180s_h3_matchup <- function(p1_feat,
 
   extract_side <- function(obj) {
     avg_v <- get_num(obj, "avg_skill", get_num(obj, "itg_rating", 83.0))
+    af_v <- get_num(obj, "avg_fast", get_num(obj, "avg_90d", avg_v))
+    as_v <- get_num(obj, "avg_slow", get_num(obj, "avg_365d", avg_v))
     vol_v <- get_num(obj, "vol_sd_3da", get_num(obj, "vol_sd", 5.8))
     wsv_v <- max(0.0, get_num(obj, "wsv_365", 0.0))
     w140_v <- get_num(obj, "w140_365", NA_real_)
@@ -1599,6 +1923,8 @@ predict_180s_h3_matchup <- function(p1_feat,
     }
     list(
       avg_skill = avg_v,
+      avg_fast = af_v,
+      avg_slow = as_v,
       vol_sd = vol_v,
       wl_60 = max(0.0, get_num(obj, "wl_60", 0.0)),
       w180_60 = max(0.0, get_num(obj, "w180_60", 0.0)),
@@ -1644,6 +1970,8 @@ predict_180s_h3_matchup <- function(p1_feat,
     eta_skill = eta_use,
     vol_mult = vol_mult,
     p1_avg_skill = s1$avg_skill, p2_avg_skill = s2$avg_skill,
+    p1_avg_fast = s1$avg_fast, p1_avg_slow = s1$avg_slow, p1_vol_sd = s1$vol_sd,
+    p2_avg_fast = s2$avg_fast, p2_avg_slow = s2$avg_slow, p2_vol_sd = s2$vol_sd,
     p1_wl_60 = s1$wl_60, p1_w180_60 = s1$w180_60,
     p1_wl_120 = s1$wl_120, p1_w180_120 = s1$w180_120,
     p1_wl_240 = s1$wl_240, p1_w180_240 = s1$w180_240,
@@ -1672,11 +2000,52 @@ predict_180s_h3_matchup <- function(p1_feat,
   r2_adj <- pmin(0.65, pmax(0.02, br$r2 * exp(sh2)))
 
   k_sets <- mod$k_disp_sets %||% 30.0
+  nv_use <- mod$nv_visits %||% 5.0
+  vda_use <- mod$vol_disp_alpha %||% 0.0
   k_d_eff <- if (is_s || is_d) k_sets else mod$k_disp_legs
   sm_eff <- if (is_d) 0.80 else if (is_stg == 1L && !is_s) 1.05 else 1.00
   max_legs_est <- if (is_s) (2L * ft - 1L) * (2L * ftl - 1L) else (2L * ft - 1L)
   m_hi <- max(r1_adj, r2_adj) * sm_eff * max_legs_est
   kmax_use <- max(35L, min(140L, as.integer(ceiling(m_hi + 6.0 * sqrt(m_hi + m_hi^2 / max(1.0, k_d_eff))))))
+
+  gh_z <- c(-2.651961, -1.673552, -0.816288, 0.0, 0.816288, 1.673552, 2.651961)
+  msd_s <- if (is_s) 0.35 else 0.25
+  sd_m_s <- if (is_s && !is_d) 0.60 else 1.00
+  fse_s <- msd_s * sd_m_s
+  eta_s <- as.numeric(mod$eta_scale) * eta_use
+  lm_list_s <- lapply(gh_z, function(z) {
+    eta_g <- eta_s + fse_s * z
+    .h3_dp_leg_dists_vec(
+      stats::plogis(mod$b0 + eta_g), stats::plogis(mod$b0 - eta_g),
+      ft, is_s,
+      first_to_legs = ftl, round_ph = FALSE
+    )
+  })
+
+  if (!is.null(mod$m_post) && !is.null(mod$pm_stats)) {
+    ev0 <- .h3_eval_core(
+      row_df, r1_adj, r2_adj,
+      b0 = mod$b0,
+      eta_scale = mod$eta_scale,
+      k_disp_legs = mod$k_disp_legs,
+      sd_form_mult = mod$sd_form_mult,
+      r_tot_mult = mod$r_tot_mult,
+      k_disp_sets = k_sets,
+      nv_visits = nv_use,
+      vol_disp_alpha = vda_use,
+      double_in_v = is_d,
+      first_to_legs = ftl,
+      round_ph = FALSE,
+      lm_list = lm_list_s,
+      kmax = kmax_use,
+      need_3way = FALSE
+    )
+    pm <- .h3_post_mats(row_df, r1_adj, r2_adj, ev0$e_m1, ev0$e_m2, mod$pm_stats)
+    d1 <- pmin(0.35, pmax(-0.35, mod$m_post$b0 + as.vector(pm$Z1 %*% as.numeric(mod$m_post$w))))
+    d2 <- pmin(0.35, pmax(-0.35, mod$m_post$b0 + as.vector(pm$Z2 %*% as.numeric(mod$m_post$w))))
+    r1_adj <- pmin(0.65, pmax(0.02, r1_adj * exp(d1)))
+    r2_adj <- pmin(0.65, pmax(0.02, r2_adj * exp(d2)))
+  }
 
   ev <- .h3_eval_core(
     row_df, r1_adj, r2_adj,
@@ -1686,10 +2055,14 @@ predict_180s_h3_matchup <- function(p1_feat,
     sd_form_mult = mod$sd_form_mult,
     r_tot_mult = mod$r_tot_mult,
     k_disp_sets = k_sets,
+    nv_visits = nv_use,
+    vol_disp_alpha = vda_use,
     double_in_v = is_d,
     first_to_legs = ftl,
     round_ph = FALSE,
-    kmax = kmax_use
+    lm_list = lm_list_s,
+    kmax = kmax_use,
+    need_3way = TRUE
   )
 
   lines_num <- as.numeric(lines)
@@ -1795,6 +2168,25 @@ write_180s_model_json <- function(model = NULL, path) {
         stg_180_diff_eb = 0.0
       )
     ),
+    post_residual = if (!is.null(mod$m_post) && !is.null(mod$pm_stats)) {
+      list(
+        features = MODEL_180S_POST_FEATURES,
+        b0 = as.numeric(mod$m_post$b0),
+        w = as.numeric(mod$m_post$w),
+        sd = as.numeric(mod$pm_stats$sd_),
+        best_l2 = as.numeric(mod$best_l2p %||% 60000.0),
+        z_clip = 4.0,
+        shift_clip = 0.35,
+        centers = list(
+          em_tot = 4.2,
+          vol_sd = 5.8,
+          avg = 88.0,
+          opp_press_scale = 25.0
+        )
+      )
+    } else {
+      NULL
+    },
     engine = list(
       b0 = as.numeric(mod$b0),
       eta_scale = as.numeric(mod$eta_scale),
@@ -1802,6 +2194,9 @@ write_180s_model_json <- function(model = NULL, path) {
       k_disp_sets = as.numeric(mod$k_disp_sets %||% 30.0),
       sd_form_mult = as.numeric(mod$sd_form_mult),
       r_tot_mult = as.numeric(mod$r_tot_mult),
+      nv_visits = if (is.finite(mod$nv_visits %||% 5.0)) as.numeric(mod$nv_visits %||% 5.0) else NULL,
+      vol_disp_alpha = as.numeric(mod$vol_disp_alpha %||% 0.0),
+      exact_dp_leg_mix_3way = TRUE,
       r_tot_min = 0.5,
       r_tot_max = 500.0,
       msd_legs = 0.25,
@@ -1955,7 +2350,10 @@ enrich_r1_props_total_180s <- function(r1_props,
 
   build_side_feat <- function(pk, r_row, f_row) {
     out_l <- if (!is.null(f_row)) as.list(f_row[1L, , drop = FALSE]) else list()
-    out_l$avg_skill <- get_col_val(r_row, "avg_skill", get_col_val(r_row, "itg_rating", 83.0))
+    avg_fb <- get_col_val(r_row, "avg_skill", get_col_val(r_row, "itg_rating", 83.0))
+    out_l$avg_skill <- avg_fb
+    out_l$avg_fast <- get_col_val(r_row, "avg_90d", avg_fb)
+    out_l$avg_slow <- get_col_val(r_row, "avg_365d", avg_fb)
     out_l$vol_sd_3da <- get_col_val(r_row, "vol_sd_3da", 5.8)
     out_l
   }

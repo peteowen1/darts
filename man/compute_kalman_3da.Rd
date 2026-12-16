@@ -16,8 +16,8 @@ compute_kalman_3da(
   tau_days = 540,
   player_dob = NULL,
   age_peak = 41.5,
-  age_c_young = 0.0013553753942900048,
-  age_c_old = 0.02354696831413344
+  age_c_young = 0.00135537539429,
+  age_c_old = 0.0235469683141334
 )
 }
 \arguments{
@@ -67,9 +67,9 @@ Processes matches chronologically with layoff-proportional process noise
 (\verb{P_t = min(30, P_\{t-1\} + q_day * dt_days) + q_match}), so players returning
 from layoffs or breaking out adapt rapidly while established veterans remain
 stable. Fair apples-to-apples benchmark (\verb{08f_backtest_kalman_ratings.R},
-\verb{n = 1,263} Betfair Closing markets, both arms \verb{as_of_date = d - 1}):
-50/50 hybrid with 2-horizon 3DA shows a directional, non-significant lift over
-fresh v6 (\code{0.60450} vs \code{0.60560}, \code{dLL = -0.00110}, 95\% bootstrap
-CI \code{[-0.00353, +0.00129]}, \code{p = 0.4005}; vs Betfair Close
-\code{0.60683}, \code{dLL = -0.00233}, 95\% CI \code{[-0.00981, +0.00468]}).
+\verb{n = 1,263} Betfair Closing markets, both arms \code{as_of_date = d - 1}):
+50/50 hybrid with 2-horizon 3DA shows a directional, non-significant lift
+over fresh v6 (\code{0.60450} vs \code{0.60560}, \code{dLL = -0.00110}, 95\% bootstrap CI
+\verb{[-0.00353, +0.00129]}, \code{p = 0.4005}; vs Betfair Close \code{0.60683},
+\code{dLL = -0.00233}, 95\% CI \verb{[-0.00981, +0.00468]}).
 }

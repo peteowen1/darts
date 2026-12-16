@@ -429,14 +429,14 @@ if (length(missing_vk) > 0L) {
   vm$profiles <- bind_rows(vm$profiles, extra_vp)
 }
 
-cli_h1("7b. Fitting Wave 2 H3 180s model (h2_disp_k_b0_and_form_calib + h3_evidence_gated_t19_f9_opp_tempo)")
+cli_h1("7b. Fitting Wave 3 180s champion (m37c_player_vol_disp_opp_x_3da)")
 t_180 <- Sys.time()
 h3_train_df <- build_180s_h3_training_data(all_matches, match_pbp)
 model_180s_h3 <- fit_180s_model_h3(h3_train_df)
 saveRDS(model_180s_h3, file.path(out_dir, "model_180s_h3.rds"))
 write_180s_model_json(model_180s_h3, file.path(itg_dir, "model_180s_v2.json"))
 cli_alert_success(
-  "Fitted Wave 2 H3 180s model on n={model_180s_h3$n_train} PBP matches in {round(as.numeric(difftime(Sys.time(), t_180, units='secs')), 1)}s (b0={model_180s_h3$b0}, eta_scale={model_180s_h3$eta_scale}, k_disp_legs={model_180s_h3$k_disp_legs}, sd_form_mult={model_180s_h3$sd_form_mult}, r_tot_mult={model_180s_h3$r_tot_mult}, prior_legs={model_180s_h3$prior_legs}, l2={model_180s_h3$best_l2})"
+  "Fitted Wave 3 180s model ({model_180s_h3$model_version}) on n={model_180s_h3$n_train} PBP matches in {round(as.numeric(difftime(Sys.time(), t_180, units='secs')), 1)}s (b0={model_180s_h3$b0}, eta_scale={model_180s_h3$eta_scale}, k_disp_legs={model_180s_h3$k_disp_legs}, sd_form_mult={model_180s_h3$sd_form_mult}, r_tot_mult={model_180s_h3$r_tot_mult}, nv_visits={model_180s_h3$nv_visits}, vol_disp_alpha={model_180s_h3$vol_disp_alpha}, prior_legs={model_180s_h3$prior_legs}, l2={model_180s_h3$best_l2}, l2p={model_180s_h3$best_l2p})"
 )
 
 p180_feats <- compute_player_180s_features(

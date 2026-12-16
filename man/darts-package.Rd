@@ -19,5 +19,10 @@ Useful links:
 \author{
 \strong{Maintainer}: Pete Owen \email{pete.owen1@hotmail.co.uk}
 
+Authors:
+\itemize{
+  \item Pete Owen \email{pete.owen1@hotmail.co.uk}
+}
+
 }
 \keyword{internal}
