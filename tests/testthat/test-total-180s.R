@@ -206,6 +206,56 @@ test_that("predict_180s_h3_matchup satisfies exact symmetry, valid simplex, mono
   expect_true(isTRUE(js$engine$exact_dp_leg_mix_3way))
   expect_equal(length(js$residual$features), 10L)
   expect_equal(length(js$post_residual$features), 10L)
+  expect_equal(js$player_tail$model_version, "h5_t19_cover_shot_tail_truncation")
+  expect_equal(js$player_tail$k0, 3L)
+  expect_equal(length(js$player_tail$features), 4L)
+})
+
+test_that("predict_player_180s_ou_h3 satisfies exact symmetry, PMF validity, monotonicity, and unseen safety", {
+  p_a <- list(
+    avg_skill = 101.5, avg_90d = 103.2, avg_365d = 100.4, vol_sd_3da = 5.4,
+    wl_60 = 120, w180_60 = 46, wl_120 = 210, w180_120 = 78,
+    wl_240 = 340, w180_240 = 122, wl_365 = 420, w180_365 = 150,
+    wl_stg = 80, w180_stg = 30, wl_flr = 340, w180_flr = 120,
+    wsv_365 = 1200, w140_365 = 240, w17x_365 = 28, wt19_365 = 92,
+    f9_avg = 109.2, scoring_sd = 37.5, cva_eb_365 = 0.025, darts_won_avg = 14.3
+  )
+  p_b <- list(
+    avg_skill = 92.8, avg_90d = 91.5, avg_365d = 93.4, vol_sd_3da = 6.3,
+    wl_60 = 80, w180_60 = 18, wl_120 = 150, w180_120 = 35,
+    wl_240 = 240, w180_240 = 56, wl_365 = 300, w180_365 = 70,
+    wl_stg = 25, w180_stg = 6, wl_flr = 275, w180_flr = 64,
+    wsv_365 = 850, w140_365 = 140, w17x_365 = 10, wt19_365 = 78,
+    f9_avg = 97.4, scoring_sd = 34.1, cva_eb_365 = -0.012, darts_won_avg = 15.8
+  )
+
+  ab <- predict_player_180s_ou_h3(p_a, p_b, eta_skill = 0.65, first_to = 6L, is_sets = FALSE, is_stage = 1L)
+  ba <- predict_player_180s_ou_h3(p_b, p_a, eta_skill = -0.65, first_to = 6L, is_sets = FALSE, is_stage = 1L)
+
+  expect_equal(ab$tail_model_version, "h5_t19_cover_shot_tail_truncation")
+  expect_equal(ab$exp_180_p1, ba$exp_180_p2, tolerance = 1e-12)
+  expect_equal(ab$exp_180_p2, ba$exp_180_p1, tolerance = 1e-12)
+  expect_equal(ab$p1_over, ba$p2_over, tolerance = 1e-12)
+  expect_equal(ab$p2_over, ba$p1_over, tolerance = 1e-12)
+  expect_equal(ab$pmf_1, ba$pmf_2, tolerance = 1e-12)
+  expect_equal(ab$theta_1, ba$theta_2, tolerance = 1e-12)
+
+  # Strict PMF validity and O/U monotonicity across 0.5..5.5
+  expect_equal(sum(ab$pmf_1), 1.0, tolerance = 1e-12)
+  expect_equal(sum(ab$pmf_2), 1.0, tolerance = 1e-12)
+  expect_true(all(ab$pmf_1 >= 0 & ab$pmf_2 >= 0))
+  expect_true(all(diff(ab$p1_over) <= 1e-12))
+  expect_true(all(diff(ab$p2_over) <= 1e-12))
+  expect_true(all(ab$p1_over > 0 & ab$p1_over < 1))
+  # Right-tail truncation mildly trims expected count below untitled NB mean
+  expect_lt(ab$exp_180_p1, ab$exp_180_p1_raw)
+
+  # Unseen players: zero NaNs and exact symmetry
+  eu <- predict_player_180s_ou_h3(list(avg_skill = NA_real_, t19_share = NaN), list(), first_to = 3L, is_sets = TRUE)
+  expect_true(is.finite(eu$exp_180_p1) && eu$exp_180_p1 > 0)
+  expect_equal(eu$exp_180_p1, eu$exp_180_p2, tolerance = 1e-12)
+  expect_equal(eu$p1_over, eu$p2_over, tolerance = 1e-12)
+  expect_true(all(is.finite(eu$p1_over)) && all(diff(eu$p1_over) <= 1e-12))
 })
 
 test_that("compute_match_pbp_metrics tracks T19 cover-shot counts accurately", {
