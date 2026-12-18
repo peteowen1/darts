@@ -1052,7 +1052,7 @@ estimate_player_ratings <- function(matches,
     }
   )]
   avg_summary[, .base_prior_3da := pro_trust * raw_tier_prior +
-    (1 - pro_trust) * pmin(raw_tier_prior, 83.5)]
+    (1 - pro_trust) * pmin(raw_tier_prior, 84.5)]
   avg_summary[, player_prior_3da := data.table::fifelse(
     .base_prior_3da > replacement_3da,
     replacement_3da + (.base_prior_3da - replacement_3da) * .inact_decay,
@@ -1323,6 +1323,7 @@ estimate_player_ratings <- function(matches,
     itg_raw <- 0.50 * ratings$avg_skill + 0.50 * bt_3da_equiv
   }
 
+  cross_tier_sd <- DARTS_DEFAULTS$cross_tier_rating_sd %||% 4.0
   ratings |>
     dplyr::mutate(
       finishing_cva = dplyr::coalesce(finishing_cva, 0),
@@ -1332,7 +1333,8 @@ estimate_player_ratings <- function(matches,
       bt_3da_equiv = bt_3da_equiv,
       elo_3da_equiv = elo_3da_equiv,
       itg_rating = as.numeric(itg_raw),
-      rating_sd = sqrt(0.80^2 + (24.0^2) / pmax(20, eff_legs_total + 12))
+      rating_sd = sqrt(0.80^2 + (24.0^2) / pmax(20, eff_legs_total + 12) +
+        (cross_tier_sd^2) * (1 - dplyr::coalesce(pro_connectivity, 0))^2)
     ) |>
     dplyr::arrange(dplyr::desc(itg_rating)) |>
     dplyr::mutate(itg_rank = dplyr::row_number())

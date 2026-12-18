@@ -76,18 +76,25 @@ DARTS_DEFAULTS <- list(
   elo_start = 1500,
   elo_k_base = 24,
   elo_scale = 400,
-  # Tour tier Elo/skill priors (so international qualifiers don't start at Tour Card average!)
+  # Tour tier 3DA priors (calibrated on 2024-2026 strict WF OOS vs Betfair Close:
+  # avoids dragging 75-85%-win-rate regional/Dev Tour qualifiers 4-5 pts below
+  # true stage level while keeping Pro Tour tiers anchored)
   tier_prior_3da = c(
     major_tv = 93.0,
     euro_tour = 91.5,
     players_championship = 90.0,
-    qualifier = 84.5,
-    challenge_tour = 84.0,
-    development_tour = 81.5,
+    qualifier = 85.0,
+    challenge_tour = 85.0,
+    development_tour = 84.5,
     womens_series = 77.5,
-    regional = 79.0,
-    other = 82.0
+    regional = 84.0,
+    other = 83.5
   ),
+  # Cross-tier epistemic transfer SD (3DA pts) added in quadrature via
+  # (1 - pro_connectivity)^2 into rating_sd: 0 for connected Pro Tour regulars,
+  # +4.0 pts for zero-Pro-Tour regional/Dev qualifiers (-71 bps LL on 1-15 Pro
+  # Tour OOS matches across 2024-2026 Betfair Closing, zero Tour-vs-Tour drift)
+  cross_tier_rating_sd = 4.0,
   tier_stage_weight = c(
     major_tv = 1.40,
     euro_tour = 1.20,

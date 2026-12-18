@@ -441,3 +441,47 @@ test_that("longitudinal concave age curve (peak=41.5) layers cleanly over OU dec
     rat_nod$avg_skill[rat_nod$player_key == "vet58"] - 1.2
   )
 })
+
+test_that("cross-tier epistemic uncertainty widens rating_sd for regional qualifiers without touching connected pros", {
+  # Build 20 connected Pro Tour matches for pro_a / pro_b and 20 isolated regional matches for qual_q / reg_opp
+  n_m <- 20L
+  dates <- as.Date("2026-10-01") + seq_len(n_m) * 2L
+  m_pro <- tibble::tibble(
+    match_id = paste0("pro_", seq_len(n_m)),
+    match_date = dates,
+    tier = "players_championship",
+    tournament = "pc",
+    p1_key = "pro a", p1_name = "Pro A", p1_score = 6L, p1_avg = 92.0,
+    p2_key = "pro b", p2_name = "Pro B", p2_score = 4L, p2_avg = 90.0,
+    is_sets = FALSE
+  )
+  m_reg <- tibble::tibble(
+    match_id = paste0("reg_", seq_len(n_m)),
+    match_date = dates,
+    tier = "regional",
+    tournament = "asian_tour",
+    p1_key = "qual q", p1_name = "Qual Q", p1_score = 5L, p1_avg = 88.0,
+    p2_key = "reg opp", p2_name = "Reg Opp", p2_score = 2L, p2_avg = 80.0,
+    is_sets = FALSE
+  )
+  rat <- estimate_player_ratings(dplyr::bind_rows(m_pro, m_reg), as_of_date = as.Date("2026-12-10"), include_elo = FALSE)
+  r_pro <- rat[rat$player_key == "pro a", ]
+  r_qual <- rat[rat$player_key == "qual q", ]
+
+  expect_equal(r_pro$pro_connectivity, 1.0, tolerance = 1e-9)
+  expect_equal(r_qual$pro_connectivity, 0.0, tolerance = 1e-9)
+  # Connected Pro Tour regular gets exact baseline formula (zero cross-tier inflation)
+  expected_pro_sd <- sqrt(0.80^2 + (24.0^2) / pmax(20, r_pro$eff_legs_total + 12))
+  expect_equal(r_pro$rating_sd, expected_pro_sd, tolerance = 1e-9)
+  # Disconnected regional qualifier gets full cross-tier SD (> 4.0) and avoids extreme 79-prior drag
+  expect_gt(r_qual$rating_sd, 4.0)
+  expect_gt(r_qual$avg_skill, 85.0)
+
+  # Match win prob against disconnected qualifier should be strictly less extreme than if rating_sd were forced low
+  rat_tight <- rat
+  rat_tight$rating_sd[rat_tight$player_key == "qual q"] <- 1.5
+  p_wide  <- predict_match("Pro A", "Qual Q", rat, format = "sets", first_to = 3L)$p_win_1
+  p_tight <- predict_match("Pro A", "Qual Q", rat_tight, format = "sets", first_to = 3L)$p_win_1
+  expect_gt(p_wide, 0.5)
+  expect_lt(p_wide, p_tight)
+})
