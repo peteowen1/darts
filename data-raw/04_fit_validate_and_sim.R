@@ -339,8 +339,10 @@ print(
 
 # 6. Check live completed WC 2027 matches & run 50,000 Monte Carlo sims
 cli_h1("6. Checking live WC 2027 results & running 50,000 Monte Carlo sims (v4)")
-live_res <- tryCatch(wc_fetch_live_results(2027L), error = function(e) NULL)
-n_locked <- if (!is.null(live_res)) nrow(live_res) else 0L
+# No tryCatch-to-NULL: a failed fetch must stop the run, not silently simulate with
+# zero locked matches and publish probabilities that ignore played rounds.
+live_res <- wc_fetch_live_results(2027L)
+n_locked <- nrow(live_res)
 cli_alert_info("Live completed 2026/27 WC matches locked: {n_locked}")
 
 t_sim <- Sys.time()

@@ -11,15 +11,24 @@ NULL
 #'
 #' @param max_pages Maximum number of 100-player pages to fetch (default 10).
 #' @param delay Polite delay between pages in seconds.
+#' @param raw_dir Optional directory; when set, each raw page response is saved
+#'   there gzipped, exactly as received.
 #' @return A tibble of PDC player profiles.
 #' @export
-pdc_fetch_participants <- function(max_pages = 10L, delay = 0.1) {
+pdc_fetch_participants <- function(max_pages = 10L, delay = 0.1, raw_dir = NULL) {
   out <- list()
+  if (!is.null(raw_dir)) dir.create(raw_dir, recursive = TRUE, showWarnings = FALSE)
   for (pg in seq_len(max_pages)) {
     url <- sprintf("%s?page.size=100&page.number=%d", PDC_PARTICIPANTS_URL, pg)
     resp <- http_get_retry(url, headers = c("Accept" = "application/json"))
     if (httr2::resp_status(resp) != 200L) break
-    j <- tryCatch(jsonlite::fromJSON(httr2::resp_body_string(resp), simplifyVector = FALSE),
+    body <- httr2::resp_body_string(resp)
+    if (!is.null(raw_dir)) {
+      con <- gzfile(file.path(raw_dir, sprintf("page_%04d.json.gz", pg)), "wb")
+      writeLines(body, con, useBytes = TRUE)
+      close(con)
+    }
+    j <- tryCatch(jsonlite::fromJSON(body, simplifyVector = FALSE),
                   error = function(e) NULL)
     dat <- if (is.list(j)) j[["data"]] else NULL
     if (is.null(dat) || length(dat) == 0L) break
@@ -39,7 +48,10 @@ pdc_fetch_participants <- function(max_pages = 10L, delay = 0.1) {
         career_prize_money = safe_num(a[["prizeMoney"]])
       )
     }))
-    if (length(dat) < 100L) break
+    # A short page is NOT the last page: the live API returned 100, 41, 17 rows on
+    # pages 1-3 of 19,108. Stop only on an empty page or once totalCount is reached.
+    total <- suppressWarnings(as.integer(j[["meta"]][["totalCount"]] %||% NA_integer_))
+    if (!is.na(total) && pg * 100L >= total) break
     if (delay > 0) Sys.sleep(delay)
   }
   if (length(out) == 0L) return(tibble::tibble())

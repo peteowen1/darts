@@ -4,12 +4,15 @@
 \alias{pdc_fetch_participants}
 \title{Fetch PDC player profiles from the official PDC web API}
 \usage{
-pdc_fetch_participants(max_pages = 10L, delay = 0.1)
+pdc_fetch_participants(max_pages = 10L, delay = 0.1, raw_dir = NULL)
 }
 \arguments{
 \item{max_pages}{Maximum number of 100-player pages to fetch (default 10).}
 
 \item{delay}{Polite delay between pages in seconds.}
+
+\item{raw_dir}{Optional directory; when set, each raw page response is saved
+there gzipped, exactly as received.}
 }
 \value{
 A tibble of PDC player profiles.
