@@ -45,7 +45,11 @@ parse_wc_live_wikitext <- function(wikitext) {
 
   # Sections 1..8 hold Rounds 1..4 (8, 4, 2, 1 matches per section); accept ==, ===, or ==== headers
   sec_matches <- gregexpr("={2,4}\\s*Section\\s+([1-8])\\s*={2,4}", wikitext, perl = TRUE)[[1]]
-  if (length(sec_matches) < 8L || sec_matches[1] == -1L) return(empty_res)
+  if (length(sec_matches) < 8L || sec_matches[1] == -1L) {
+    n_found <- sum(sec_matches != -1L)
+    cli::cli_warn("Found {n_found} of 8 'Section N' headers in the WC wikitext; no matches locked (Wikipedia layout change, or bracket not published yet).")
+    return(empty_res)
+  }
 
   starts <- as.integer(sec_matches)
   fin_pos <- regexpr("={2,4}\\s*Finals\\s*={2,4}", wikitext, perl = TRUE)
