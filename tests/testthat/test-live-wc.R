@@ -63,3 +63,8 @@ test_that("parse_wc_live_wikitext parses unpadded Finals 8TeamBracket (QF/SF/Fin
   expect_equal(res$p1_avg, c(100.04, 105.35, 106.00), tolerance = 1e-6)
   expect_equal(res$p2_avg, c(96.75, 93.31, 99.00), tolerance = 1e-6)
 })
+
+test_that("parse_wc_live_wikitext warns when the Section headers are missing", {
+  expect_warning(res <- parse_wc_live_wikitext("== Section 1 ==\nnothing else"), "of 8")
+  expect_equal(nrow(res), 0L)
+})

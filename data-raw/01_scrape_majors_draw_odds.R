@@ -32,9 +32,14 @@ cli_alert_success("Saved {nrow(oom)} Order of Merit rankings.")
 
 # 3. Official PDC participants
 cli_h1("3. Fetching official PDC participant profiles")
-pdc_players <- pdc_fetch_participants(max_pages = 8L, delay = 0.1)
+pdc_players <- pdc_fetch_participants(max_pages = 250L, delay = 0.1,
+                                      raw_dir = file.path(pkg_root, "data-raw/raw/pdc_participants"))
 write_parquet(pdc_players, file.path(cache_dir, "pdc_participants.parquet"))
 cli_alert_success("Saved {nrow(pdc_players)} official PDC participant profiles.")
+missing_draw <- setdiff(draw_2027$player_key, pdc_players$player_key)
+if (length(missing_draw) > 0L) {
+  cli_abort("{length(missing_draw)} of 128 WC draw players missing from PDC participants (DOB/country would be NA): {head(missing_draw, 10)}")
+}
 
 # 4. Mastercaller PDC TV Majors (2022 through next calendar edition year for Dec-Jan WC)
 max_mc_yr <- as.integer(format(Sys.Date(), "%Y")) + 1L
