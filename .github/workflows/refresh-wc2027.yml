@@ -3,9 +3,10 @@ name: Refresh WC 2027 Projections & Upload to R2
 on:
   workflow_dispatch:
   schedule:
-    # Daily at 06:00 UTC during Dec 10 - Jan 5 PDC World Championship window
-    - cron: "0 6 10-31 12 *"
-    - cron: "0 6 1-5 1 *"
+    # 3x/day during Dec 10 - Jan 5 PDC World Championship window:
+    # 17:00 UTC (post-afternoon session), 00:00 UTC (post-evening session), 06:00 UTC (daily ratings)
+    - cron: "0 0,6,17 10-31 12 *"
+    - cron: "0 0,6,17 1-5 1 *"
 
 permissions:
   contents: read
