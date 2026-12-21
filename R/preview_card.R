@@ -73,7 +73,7 @@ generate_match_preview_svg <- function(player1,
   p1_win <- prob_match_integrated(
     lp$eta_skill, model$b0, tot_sd, format = format, first_to = first_to,
     first_to_legs = 3L, p_bull_1 = lp$p_bull_1,
-    tiebreak_deciding_set = (format == "sets" && first_to >= 4L)
+    tiebreak_deciding_set = (format == "sets" && first_to >= 3L)
   )
   p2_win <- 1 - p1_win
 

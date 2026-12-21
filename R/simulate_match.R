@@ -590,6 +590,9 @@ build_match_win_lut <- function(b0,
 #' @param tiebreak_deciding_set Logical; deciding-set win-by-2 tiebreak rule.
 #' @param sudden_death_at Sudden-death tie score in deciding set (default `5L`).
 #' @param p_bull_1 Bull-off win probability for sudden-death leg (default `0.5`).
+#' @param sudden_death_bull_decided Logical; when `TRUE` and the match is
+#'   already at `(sudden_death_at, sudden_death_at)` in the deciding set,
+#'   honours `p1_serves_leg` directly instead of averaging over `p_bull_1`.
 #' @param live_3da_diff Optional observed `(live_3da_1 - live_3da_2) - (pre_3da_1 - pre_3da_2)`
 #'   in-match 3DA residual for Bayesian form-shock updating.
 #' @param legs_played Optional total completed legs played so far (used only when
@@ -611,6 +614,7 @@ prob_match_live_state <- function(eta_skill,
                                   tiebreak_deciding_set = TRUE,
                                   sudden_death_at = 5L,
                                   p_bull_1 = 0.5,
+                                  sudden_death_bull_decided = FALSE,
                                   live_3da_diff = NULL,
                                   legs_played = NULL) {
   format <- match.arg(format)
@@ -698,7 +702,13 @@ prob_match_live_state <- function(eta_skill,
       if ((l1 >= L && (l1 - l2) >= 2L) || l1 > sd_n) return(1.0)
       if ((l2 >= L && (l2 - l1) >= 2L) || l2 > sd_n) return(0.0)
       p_sd <- p_bull_1 * ph1 + (1 - p_bull_1) * p_brk1
-      if (l1 == sd_n && l2 == sd_n) return(p_sd)
+      if (l1 == sd_n && l2 == sd_n) {
+        return(if (isTRUE(sudden_death_bull_decided)) {
+          if (isTRUE(p1_serves_leg)) ph1 else p_brk1
+        } else {
+          p_sd
+        })
+      }
       max_l <- sd_n + 1L
       d0 <- matrix(0, nrow = max_l + 1L, ncol = max_l + 1L)
       d1 <- matrix(0, nrow = max_l + 1L, ncol = max_l + 1L)
