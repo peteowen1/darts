@@ -174,7 +174,8 @@ def prob_win_set(
             if b == 6:
                 return 0.0
             if a == 5 and b == 5:
-                return p1_throw if st == 1 else p1_recv
+                # Sudden-death 11th leg is decided by a fresh bull-off (50/50 throw)
+                return 0.5 * p1_throw + 0.5 * p1_recv
         key = (a, b, st)
         if key in memo:
             return memo[key]
@@ -1073,9 +1074,12 @@ class BracketLeverageEngine:
         blk = 1 << rd
         top_slot = (s1 // blk) * blk
         this_key = (rd, top_slot)
-        played_if1 = dict(self.played_base)
+        # Drop any completed results from later rounds (r > rd) so earlier-round
+        # title leverage isn't collapsed to 0% or inflated to 100% by downstream locks.
+        base_up_to_rd = {k: v for k, v in self.played_base.items() if k[0] <= rd}
+        played_if1 = dict(base_up_to_rd)
         played_if1[this_key] = s1
-        played_if2 = dict(self.played_base)
+        played_if2 = dict(base_up_to_rd)
         played_if2[this_key] = s2
         w1 = self._solve_exact(played_if1)
         w2 = self._solve_exact(played_if2)
@@ -1560,7 +1564,11 @@ def build_explorer_tables(
             pre_p1 = pre_win_exact
         else:
             eff_h1, eff_h2 = p_hold1, p_hold2
-            pre_p1 = solve_match_state(eff_h1, eff_h2, best_of, 0, 0, 0, 0, 1, 1)
+            # Average over the 50/50 pre-match bull-off starter when pre_win_exact is absent
+            pre_p1 = 0.5 * (
+                solve_match_state(eff_h1, eff_h2, best_of, 0, 0, 0, 0, 1, 1)
+                + solve_match_state(eff_h1, eff_h2, best_of, 0, 0, 0, 0, 2, 2)
+            )
 
         first_leg = legs_raw[0]
         first_starter = safe_int(first_leg.get("starter"), 0)
@@ -1691,7 +1699,8 @@ def build_explorer_tables(
 
             p_leg_start_p1 = leg_solver.solve_leg_prob(501, 501, starter, starter)
             leg_p_match_before = p_leg_start_p1 * p_match_if_p1 + (1.0 - p_leg_start_p1) * p_match_if_p2
-            leg_p_match_after = (1.0 if s1_after_leg > s2_after_leg else 0.0) if is_match_end_leg else (p_match_if_p1 if leg_winner == 1 else p_match_if_p2)
+            p1_match_end = (s1_after_leg > s2_after_leg) or (s1_after_leg == s2_after_leg and (winner_side == 1 or leg_winner == 1))
+            leg_p_match_after = (1.0 if p1_match_end else 0.0) if is_match_end_leg else (p_match_if_p1 if leg_winner == 1 else p_match_if_p2)
 
             if set_num not in set_groups:
                 set_groups[set_num] = {
@@ -1765,7 +1774,7 @@ def build_explorer_tables(
                 p_set1_v_before = p_leg1_v_before * p_set_if_p1 + (1.0 - p_leg1_v_before) * p_set_if_p2
                 p_set1_v_after = p_leg1_v_after * p_set_if_p1 + (1.0 - p_leg1_v_after) * p_set_if_p2
                 p_match1_v_before = p_leg1_v_before * p_match_if_p1 + (1.0 - p_leg1_v_before) * p_match_if_p2
-                p_match1_v_after = (1.0 if s1_after_leg > s2_after_leg else 0.0) if is_match_end_v else (p_leg1_v_after * p_match_if_p1 + (1.0 - p_leg1_v_after) * p_match_if_p2)
+                p_match1_v_after = (1.0 if p1_match_end else 0.0) if is_match_end_v else (p_leg1_v_after * p_match_if_p1 + (1.0 - p_leg1_v_after) * p_match_if_p2)
 
                 # Shooter perspective
                 p_leg_vb = p_leg1_v_before if who == 1 else (1.0 - p_leg1_v_before)
@@ -1864,7 +1873,12 @@ def build_explorer_tables(
                     is_co_hit = (rem_after == 0) and (not is_bust_v)
                     rem_before = cur_rem
                     darts_left_before = max(1, 3 - k_idx)
-                    darts_left_after = 0 if (is_co_hit or is_bust_d or is_final_in_visit) else max(0, 3 - (k_idx + 1))
+                    # Only force 0 remaining darts on checkout/bust or 3rd dart;
+                    # if telemetry dropped Dart 3 on a non-CO, non-bust visit,
+                    # preserve darts_left_after = 3 - (k_idx + 1) so Dart 2 isn't
+                    # unfairly blamed for the unrecorded Dart 3.
+                    incomplete_visit = (len(d_list) < 3) and (not is_co_v) and (not is_bust_v)
+                    darts_left_after = 0 if (is_co_hit or is_bust_d or (is_final_in_visit and not incomplete_visit)) else max(0, 3 - (k_idx + 1))
 
                     is_setup = bool(
                         (not is_co_hit)
@@ -1885,8 +1899,9 @@ def build_explorer_tables(
                     # Exact per-dart Markov probabilities (matches extractTelemetryDarts in match.qmd)
                     r1_b = rem_before if who == 1 else rem1
                     r2_b = rem_before if who == 2 else rem2
-                    r1_a = (visit_end_rem if is_final_in_visit else rem_after) if who == 1 else rem1
-                    r2_a = (visit_end_rem if is_final_in_visit else rem_after) if who == 2 else rem2
+                    use_end_rem = is_final_in_visit and not incomplete_visit
+                    r1_a = (visit_end_rem if use_end_rem else rem_after) if who == 1 else rem1
+                    r2_a = (visit_end_rem if use_end_rem else rem_after) if who == 2 else rem2
 
                     p_leg1_b = leg_solver.solve_mid_visit_leg_prob(r1_b, r2_b, who, darts_left_before, starter)
                     if is_co_hit or is_leg_end_d:
@@ -1897,7 +1912,7 @@ def build_explorer_tables(
                     p_set1_b = p_leg1_b * p_set_if_p1 + (1.0 - p_leg1_b) * p_set_if_p2
                     p_set1_a = p_leg1_a * p_set_if_p1 + (1.0 - p_leg1_a) * p_set_if_p2
                     p_match1_b = p_leg1_b * p_match_if_p1 + (1.0 - p_leg1_b) * p_match_if_p2
-                    p_match1_a = (1.0 if s1_after_leg > s2_after_leg else 0.0) if is_match_end_d else (p_leg1_a * p_match_if_p1 + (1.0 - p_leg1_a) * p_match_if_p2)
+                    p_match1_a = (1.0 if p1_match_end else 0.0) if is_match_end_d else (p_leg1_a * p_match_if_p1 + (1.0 - p_leg1_a) * p_match_if_p2)
 
                     p_leg_b = p_leg1_b if who == 1 else (1.0 - p_leg1_b)
                     p_leg_a = p_leg1_a if who == 1 else (1.0 - p_leg1_a)
@@ -2066,9 +2081,14 @@ def build_explorer_tables(
                     cur_rem = rem_after
 
                 if d_list:
-                    tele_err = abs(dart_wpa_sum_in_visit - visit_wpa_pp)
-                    if tele_err > max_telescopic_err:
-                        max_telescopic_err = tele_err
+                    if len(d_list) == 3 or is_co_v or is_bust_v:
+                        tele_err = abs(dart_wpa_sum_in_visit - visit_wpa_pp)
+                        if tele_err > max_telescopic_err:
+                            max_telescopic_err = tele_err
+                else:
+                    # Visit lacked per-dart tuples: still include its match WPA in player & match totals
+                    match_total_abs_wpa += abs(visit_wpa_pp)
+                    pb["total_match_wpa_pp"] += visit_wpa_pp
 
                 v_sign = "+" if visit_wpa_pp >= 0 else ""
                 v_act = f"{score_val} CO" if is_co_v else ("BUST" if is_bust_v else str(score_val))

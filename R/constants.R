@@ -16,8 +16,9 @@ DEFAULT_USER_AGENT <- "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537
 #' PDC World Darts Championship 2026/27 format by round
 #'
 #' 128-player bracket (Round 1 = L128 through Round 7 = Final).
-#' Sets are best of 5 legs (first to 3 legs). From Round 2 onwards, the
-#' deciding set requires winning by 2 clear legs with a sudden-death leg at 5-5.
+#' Sets are best of 5 legs (first to 3 legs). Under the 2026/27 128-player
+#' format, all rounds (R1 through Final) use the win-by-2 deciding-set
+#' tiebreak with a sudden-death leg at 5-5.
 #'
 #' @return A tibble with columns `round`, `round_name`, `best_of_sets`,
 #'   `first_to_sets`, `first_to_legs`, `tiebreak_deciding_set`, `sudden_death_at`.
@@ -30,8 +31,8 @@ wc_format_2027 <- function() {
     best_of_sets = c(5L, 5L, 7L, 7L, 9L, 11L, 13L),
     first_to_sets = c(3L, 3L, 4L, 4L, 5L, 6L, 7L),
     first_to_legs = rep(3L, 7),
-    tiebreak_deciding_set = c(FALSE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE),
-    sudden_death_at = c(NA_integer_, 5L, 5L, 5L, 5L, 5L, 5L)
+    tiebreak_deciding_set = rep(TRUE, 7),
+    sudden_death_at = rep(5L, 7)
   )
 }
 
