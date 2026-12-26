@@ -22,7 +22,7 @@ NULL
 #' @param as_of_date Reference date for exponential time decay.
 #' @param half_life_days Exponential decay half-life in days (default `160`).
 #' @param lambda L2 Ridge regularization strength toward tour-tier prior
-#'   (default `8.0`).
+#'   (default `14.0`).
 #' @param max_iter Maximum IRLS Newton-Raphson iterations (default `6L`).
 #' @param grace_days Active-play grace period in days before inactivity decay
 #'   applies to `mu0` (default `60`).
@@ -36,7 +36,7 @@ NULL
 compute_darts_bt <- function(matches,
                              as_of_date = NULL,
                              half_life_days = 160,
-                             lambda = 8.0,
+                             lambda = 14.0,
                              max_iter = 6L,
                              grace_days = 60,
                              tau_days = 540,
@@ -524,11 +524,19 @@ compute_kalman_3da <- function(matches,
   md_num <- as.numeric(dt$match_date)
   n_m <- nrow(dt)
 
-  a1 <- if ("p1_avg" %in% names(dt)) as.numeric(dt$p1_avg) else rep(NA_real_, n_m)
-  a2 <- if ("p2_avg" %in% names(dt)) as.numeric(dt$p2_avg) else rep(NA_real_, n_m)
+  dido_slugs <- DARTS_DEFAULTS$dido_tournaments
+  dido_off   <- DARTS_DEFAULTS$dido_avg_offset
+  tourn_col  <- if ("tournament" %in% names(dt)) as.character(dt$tournament) else rep("", n_m)
+  tier_col   <- if ("tier" %in% names(dt)) as.character(dt$tier) else rep("", n_m)
+  is_sets_v  <- if ("is_sets" %in% names(dt)) (!is.na(dt$is_sets) & as.logical(dt$is_sets)) else rep(FALSE, n_m)
+  avg_shift  <- ifelse(tourn_col %in% dido_slugs, dido_off, 0.0) +
+    ifelse(tier_col == "players_championship", -0.50, 0.0)
+
+  a1 <- if ("p1_avg" %in% names(dt)) as.numeric(dt$p1_avg) + avg_shift else rep(NA_real_, n_m)
+  a2 <- if ("p2_avg" %in% names(dt)) as.numeric(dt$p2_avg) + avg_shift else rep(NA_real_, n_m)
   s1 <- if ("p1_score" %in% names(dt)) as.numeric(dt$p1_score) else rep(5, n_m)
   s2 <- if ("p2_score" %in% names(dt)) as.numeric(dt$p2_score) else rep(5, n_m)
-  tot_s <- pmax(5, ifelse(is.finite(s1 + s2), s1 + s2, 10))
+  tot_s <- pmax(5, ifelse(is.finite(s1 + s2), ifelse(is_sets_v, (s1 + s2) * 4.0, s1 + s2), 10))
   r_eff_vec <- r_obs / pmax(0.5, sqrt(tot_s / 10.0))
   ok1 <- is.finite(a1) & a1 >= 55 & a1 <= 130
   ok2 <- is.finite(a2) & a2 >= 55 & a2 <= 130
@@ -841,7 +849,7 @@ compute_stage_split_eb <- function(matches,
 #' @param matches Tibble of matches.
 #' @param match_pbp Optional tibble from [compute_match_pbp_metrics()].
 #' @param as_of_date Reference date for exponential time decay.
-#' @param half_life_days Exponential decay half-life in days (default `150`).
+#' @param half_life_days Exponential decay half-life in days (default `180`).
 #' @param leg_model Optional `"darts_leg_model"` from [fit_leg_model()].
 #' @param include_elo Logical; if `TRUE` (default), computes chronological dynamic
 #'   Elo alongside Ridge Bradley-Terry. Set to `FALSE` inside expanding-window
@@ -1516,11 +1524,18 @@ apply_live_tournament_momentum <- function(ratings,
     return(out)
   }
 
+  dido_add <- if ("tournament" %in% names(cr)) {
+    ifelse(as.character(cr$tournament) %in% DARTS_DEFAULTS$dido_tournaments,
+           DARTS_DEFAULTS$dido_avg_offset, 0.0)
+  } else {
+    rep(0.0, nrow(cr))
+  }
+
   live_avgs <- dplyr::bind_rows(
-    cr |> dplyr::transmute(player_key = as.character(p1_key), avg = suppressWarnings(as.numeric(p1_avg))),
-    cr |> dplyr::transmute(player_key = as.character(p2_key), avg = suppressWarnings(as.numeric(p2_avg)))
+    cr |> dplyr::transmute(player_key = as.character(p1_key), avg = suppressWarnings(as.numeric(p1_avg)) + dido_add),
+    cr |> dplyr::transmute(player_key = as.character(p2_key), avg = suppressWarnings(as.numeric(p2_avg)) + dido_add)
   ) |>
-    dplyr::filter(!is.na(player_key), nzchar(player_key), is.finite(avg), avg >= 50, avg <= 130) |>
+    dplyr::filter(!is.na(player_key), nzchar(player_key), is.finite(avg), avg >= 50, avg <= 135) |>
     dplyr::group_by(player_key) |>
     dplyr::summarise(
       live_n_new = dplyr::n(),
