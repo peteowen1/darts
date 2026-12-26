@@ -13,7 +13,7 @@ NULL
 #' @keywords internal
 TOTAL_180S_FORMAT_DEFAULTS <- list(
   SET_PLAY = list(stage_m = 1.00, k_disp = 30.0),
-  LEG_PLAY = list(stage_m = 1.05, k_disp = 8.0),
+  LEG_PLAY = list(stage_m = 1.00, k_disp = 8.0),
   WGP_DIDO = list(stage_m = 0.80, k_disp = 30.0)
 )
 
@@ -419,7 +419,7 @@ compute_pbp_180_rates_2h <- function(match_pbp,
 #' Format calibration defaults (verified strictly OOS on Betfair Exchange
 #' `COMBINED_TOTAL` holdout in `08l_eval_total180s_checkout_betfair_oos.R`):
 #' - `SET_PLAY` (`is_sets = TRUE`, `double_in = FALSE`): `stage_m = 1.00`, `k_disp = 30.0`
-#' - `LEG_PLAY` (`is_sets = FALSE`, `double_in = FALSE`): `stage_m = 1.05`, `k_disp = 8.0`
+#' - `LEG_PLAY` (`is_sets = FALSE`, `double_in = FALSE`): `stage_m = 1.00`, `k_disp = 8.0`
 #' - `WGP_DIDO` (`double_in = TRUE`): `stage_m = 0.80`, `k_disp = 30.0`
 #'
 #' @param rate1_per_leg,rate2_per_leg Player 1 and Player 2 180s-per-leg rates
@@ -939,7 +939,7 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
   is_dido <- if (!is.null(double_in_v)) rep_len(as.logical(double_in_v), n) else rep(FALSE, n)
   stage_m <- data.table::fifelse(
     is_dido, 0.80,
-    data.table::fifelse(as.integer(df$is_stage) == 1L & !is_sets_v, 1.05, 1.00)
+    1.00
   )
   k_d <- data.table::fifelse(is_sets_v | is_dido, as.numeric(k_disp_sets), as.numeric(k_disp_legs))
   msd <- data.table::fifelse(is_sets_v, 0.35, 0.25)
@@ -2053,7 +2053,7 @@ predict_180s_h3_matchup <- function(p1_feat,
   nv_use <- mod$nv_visits %||% 5.0
   vda_use <- mod$vol_disp_alpha %||% 0.0
   k_d_eff <- if (is_s || is_d) k_sets else mod$k_disp_legs
-  sm_eff <- if (is_d) 0.80 else if (is_stg == 1L && !is_s) 1.05 else 1.00
+  sm_eff <- if (is_d) 0.80 else 1.00
   max_legs_est <- if (is_s) (2L * ft - 1L) * (2L * ftl - 1L) else (2L * ft - 1L)
   m_hi <- max(r1_adj, r2_adj) * sm_eff * max_legs_est
   kmax_use <- max(35L, min(140L, as.integer(ceiling(m_hi + 6.0 * sqrt(m_hi + m_hi^2 / max(1.0, k_d_eff))))))
@@ -2428,7 +2428,7 @@ write_180s_model_json <- function(model = NULL, path) {
       msd_legs = 0.25,
       msd_sets = 0.35,
       sd_sets_mult = 0.60,
-      stage_m_leg_stage = 1.05,
+      stage_m_leg_stage = 1.00,
       stage_m_leg_floor = 1.00,
       stage_m_sets = 1.00,
       stage_m_dido = 0.80,

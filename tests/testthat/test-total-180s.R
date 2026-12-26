@@ -36,7 +36,7 @@ test_that("predict_total_180s_dp_nb_gh satisfies format defaults, monotonicity, 
   expect_equal(p_set$model_version, "dp_nb_gh_v29")
 
   expect_equal(p_leg$format, "LEG_PLAY")
-  expect_equal(p_leg$stage_m, 1.05)
+  expect_equal(p_leg$stage_m, 1.00)
   expect_equal(p_leg$k_disp, 8.0)
 
   expect_equal(p_wgp$format, "WGP_DIDO")
