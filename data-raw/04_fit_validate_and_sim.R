@@ -40,7 +40,7 @@ mc_std <- bind_rows(mc, et, ws) |>
     p1_score = as.integer(p1_score), p1_avg = as.numeric(p1_avg),
     p2_name = normalize_player_name(p2_name), p2_key = make_player_key(p2_name),
     p2_score = as.integer(p2_score), p2_avg = as.numeric(p2_avg),
-    is_sets = as.logical(is_sets)
+    is_sets = as.logical(is_sets) | (tournament == "the-masters" & as.integer(year) >= 2025L)
   ) |>
   filter(!is.na(match_date), !is.na(p1_score), !is.na(p2_score), p1_score != p2_score)
 
@@ -208,7 +208,7 @@ cli_alert_success("2026 Holdout ALL matches v4 (n={nrow(test_m)}, 50/50 balanced
 # so stage_split_beta must be 0.0 here to avoid double-counting stage split.
 leg_model_final <- fit_leg_model(
   oos_legs,
-  match_form_sd = max(0.25, best_msd_legs),
+  match_form_sd = best_msd_legs,
   match_form_sd_sets = best_msd_sets,
   epistemic_scale = 0.85,
   stage_split_beta = 0.0
@@ -230,11 +230,16 @@ if (nrow(tv_cal_m) >= 200L) {
                                tv_cal_m$cva1, tv_cal_m$cva2, tv_cal_m$stg1, tv_cal_m$stg2,
                                model = tmp_m)
     ph <- vapply(seq_len(nrow(tv_cal_m)), function(i) {
-      ft <- max(tv_cal_m$p1_score[i], tv_cal_m$p2_score[i])
-      msd_u <- if (isTRUE(tv_cal_m$is_sets[i])) tmp_m$match_form_sd_sets else tmp_m$match_form_sd
+      ft <- max(2L, max(tv_cal_m$p1_score[i], tv_cal_m$p2_score[i]))
+      is_mast_sets <- identical(as.character(tv_cal_m$tournament[i]), "the-masters") &&
+        isTRUE(as.integer(tv_cal_m$year[i]) >= 2025L)
+      is_s_i <- isTRUE(tv_cal_m$is_sets[i]) || is_mast_sets
+      ftl_i  <- if (is_mast_sets) 2L else 3L
+      msd_u  <- if (is_s_i) tmp_m$match_form_sd_sets else tmp_m$match_form_sd
+      tb_i   <- is_s_i && !is_mast_sets && !identical(as.character(tv_cal_m$tournament[i]), "world-grand-prix") && (ft >= 4L)
       prob_match_integrated(lp_tv$eta_skill[i], tmp_m$b0, msd_u,
-                            if (isTRUE(tv_cal_m$is_sets[i])) "sets" else "legs",
-                            ft, 3L, lp_tv$p_bull_1[i], tiebreak_deciding_set = (ft >= 4L))
+                            if (is_s_i) "sets" else "legs",
+                            ft, ftl_i, lp_tv$p_bull_1[i], tiebreak_deciding_set = tb_i)
     }, numeric(1))
     ss_b <- tmp_m$stage_split_beta %||% 0.0
     if (is.finite(ss_b) && ss_b != 0.0) {

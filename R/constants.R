@@ -58,7 +58,7 @@ mc_pdc_major_slugs <- function() {
 # Modeling defaults
 DARTS_DEFAULTS <- list(
   # Exponential decay half-life in days (empirically optimal on 2026 OOS stage/WC)
-  half_life_days = 150,
+  half_life_days = 180,
   # Empirical within-player Double-In Double-Out (World Grand Prix) 3DA offset (+7.8 pts)
   dido_tournaments = c("world-grand-prix"),
   dido_avg_offset = 7.8,

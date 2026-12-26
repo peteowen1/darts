@@ -59,6 +59,8 @@ cli_h1("1. Loading match archive, PBP metrics, fold params, and Betfair Outright
 
 all_m <- read_parquet(file.path(out_dir, "all_matches.parquet"))
 pbp_m <- read_parquet(file.path(out_dir, "match_pbp_metrics.parquet"))
+pdc_dob_fp <- file.path(cache_dir, "pdc_participants.parquet")
+pdc_dob <- if (file.exists(pdc_dob_fp)) read_parquet(pdc_dob_fp) else NULL
 
 for (f_mc in c("mastercaller_majors_2019_2021.parquet",
                "mastercaller_eurotour.parquet",
@@ -203,7 +205,7 @@ early_parts <- lapply(seq_along(early_cuts), function(i) {
   d1 <- if (i < length(early_cuts)) early_cuts[i + 1L] else as.Date("2024-01-01")
   m_sub <- all_m |> filter(match_date >= d0, match_date < d1, tier %in% c("major_tv", "euro_tour") | is_sets)
   if (nrow(m_sub) == 0L) return(NULL)
-  rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = d0 - 1L, include_elo = FALSE, use_kalman = FALSE)
+  rat <- estimate_player_ratings(all_m, match_pbp = pbp_m, as_of_date = d0 - 1L, include_elo = FALSE, use_kalman = TRUE, player_dob = pdc_dob)
   m_sub |>
     left_join(rat |> select(p1_key = player_key, avg1 = avg_skill, bt1 = bt_theta,
                             cva1 = finishing_cva, stg1 = stage_delta, sd1 = rating_sd, n1 = n_matches), by = "p1_key") |>
@@ -558,7 +560,7 @@ for (ti in seq_len(nrow(t_meta))) {
   rat_T <- estimate_player_ratings(
     hist_m, match_pbp = pbp_m,
     as_of_date = d_T - 1L,
-    include_elo = FALSE, use_kalman = FALSE
+    include_elo = FALSE, use_kalman = TRUE, player_dob = pdc_dob
   )
 
   # C. Reconstruct exact pre-tournament bracket from tournament matches

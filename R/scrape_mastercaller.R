@@ -111,7 +111,8 @@ parse_mc_results_html <- function(html_txt, slug, year, tier = NULL) {
         p2_key = make_player_key(p2),
         p2_score = scores[2],
         p2_avg = p2_avg,
-        is_sets = grepl("world-championship|world-grand-prix", slug)
+        is_sets = grepl("world-championship|world-grand-prix", slug) |
+          (slug == "the-masters" & as.integer(year) >= 2025L)
       )
     }
   }
