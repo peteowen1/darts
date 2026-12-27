@@ -366,6 +366,51 @@ sim_lut <- sim_df |>
     path_difficulty_qf, r1_title_leverage_pp
   )
 
+# Dynamic remaining-tournament P(>=1 nine-darter) from live bracket state & player 3DA.
+# Empirical per-player-leg hazard fitted on 260,916 DartConnect PBP player-legs (84 nine-darters):
+#   lambda(3DA) = exp(-7.8668 + 0.1997 * (3DA - 95.0))
+compute_dynamic_9darter_prob <- function(sim_tbl, already_hit = FALSE) {
+  if (isTRUE(already_hit)) return(1.0)
+  if (is.null(sim_tbl) || nrow(sim_tbl) == 0L) return(0.701)
+  req_cols <- c("p_L64", "p_L32", "p_L16", "p_QF", "p_SF", "p_Final")
+  if (!all(req_cols %in% names(sim_tbl))) return(0.701)
+  round_spec <- list(
+    list(col = NULL,      min_rw = 1L, e_legs = 15.4),
+    list(col = "p_L64",   min_rw = 2L, e_legs = 15.4),
+    list(col = "p_L32",   min_rw = 3L, e_legs = 21.8),
+    list(col = "p_L16",   min_rw = 4L, e_legs = 22.0),
+    list(col = "p_QF",    min_rw = 5L, e_legs = 27.5),
+    list(col = "p_SF",    min_rw = 6L, e_legs = 33.2),
+    list(col = "p_Final", min_rw = 7L, e_legs = 39.0)
+  )
+  has_elim <- "is_eliminated" %in% names(sim_tbl)
+  has_rw   <- "rounds_won" %in% names(sim_tbl)
+  total_exp <- 0.0
+  for (ri in seq_len(nrow(sim_tbl))) {
+    if (has_elim && isTRUE(sim_tbl$is_eliminated[ri])) next
+    rw <- if (has_rw && !is.na(sim_tbl$rounds_won[ri])) as.integer(sim_tbl$rounds_won[ri]) else 0L
+    rem_legs <- 0.0
+    for (sp in round_spec) {
+      if (rw < sp$min_rw) {
+        p_play <- if (is.null(sp$col)) 1.0 else as.numeric(sim_tbl[[sp$col]][ri])
+        if (!is.na(p_play) && p_play > 0.0) rem_legs <- rem_legs + p_play * sp$e_legs
+      }
+    }
+    if (rem_legs <= 0.0) next
+    sk <- NA_real_
+    if ("avg_skill" %in% names(sim_tbl)) sk <- suppressWarnings(as.numeric(sim_tbl$avg_skill[ri]))
+    if (is.na(sk) && "itg_rating" %in% names(sim_tbl)) sk <- suppressWarnings(as.numeric(sim_tbl$itg_rating[ri]))
+    if (is.na(sk)) sk <- 93.0
+    sk <- max(75.0, min(110.0, sk))
+    lam <- exp(-7.8668 + 0.1997 * (sk - 95.0))
+    total_exp <- total_exp + rem_legs * lam
+  }
+  if (total_exp <= 0.0) return(0.0)
+  max(0.001, min(0.999, 1.0 - exp(-total_exp)))
+}
+
+p_9d_tourn_dyn <- compute_dynamic_9darter_prob(sim_df, already_hit = FALSE)
+
 # Winning Quarter & Half probabilities from simulation
 qtr_probs <- sim_df |>
   group_by(quarter) |>
@@ -546,8 +591,8 @@ for (i in seq_len(nrow(bf_book))) {
       mod_p   <- NA_real_
     }
 
-  # --- CASE 2: TO REACH FINAL / QUARTER WINNER / QF / L16 ---
-  } else if (grepl("reach.*final|finalist", mn) && !grepl("name the", mn)) {
+  # --- CASE 2: TO REACH FINAL / QUARTER WINNER / QF / L16 / 9-DARTER ---
+  } else if (mt == "TO_REACH_FINAL" || (grepl("reach.*final|finalist", mn) && !grepl("name the", mn))) {
     category <- "Futures"
     hit <- sim_lut[sim_lut$player_key == sel_key, , drop = FALSE]
     if (nrow(hit) >= 1L) {
@@ -555,13 +600,23 @@ for (i in seq_len(nrow(bf_book))) {
       n_m <- hit$n_matches[1]; unseen <- isTRUE(hit$is_unseen[1])
     } else in_draw <- FALSE
 
-  } else if (grepl("quarter\\s*[1-4]|win.*quarter", mn)) {
+  } else if (mt %in% c("1ST_QUARTER", "2ND_QUARTER", "3RD_QUARTER", "4TH_QUARTER") ||
+             grepl("(quarter\\s*[1-4]|[1-4](st|nd|rd|th)\\s*quarter|win.*quarter)", mn)) {
     category <- "Futures"
     hit <- sim_lut[sim_lut$player_key == sel_key, , drop = FALSE]
     if (nrow(hit) >= 1L) {
       mod_p <- hit$p_SF[1]; qtr <- hit$quarter[1]; itg_rat <- hit$itg_rating[1]
       n_m <- hit$n_matches[1]; unseen <- isTRUE(hit$is_unseen[1])
     } else in_draw <- FALSE
+
+  } else if (mt == "9_DARTER" || grepl("9\\s*darter|nine\\s*darter", mn)) {
+    category <- "Specials"
+    sl <- tolower(trimws(sel))
+    if (sl == "yes") {
+      mod_p <- p_9d_tourn_dyn
+    } else if (sl == "no") {
+      mod_p <- 1.0 - p_9d_tourn_dyn
+    }
 
   } else if (grepl("winning quarter", mn)) {
     category <- "Specials"
@@ -1042,11 +1097,10 @@ futures_card <- sim_df |>
   arrange(desc(P_Winner))
 
 # Tournament Specials Card (Winning Quarter, Winning Half, 9-Darter, 170 Checkout, Total 180s)
-# Scale R1 9-darter rate (64 matches, ~12.4 avg legs) across all 127 WC matches (~2,400 total legs, ~2.8x R1 leg volume)
 p_9d_r1_any <- 1 - prod(1 - pmin(0.25, coalesce(props_df$p_nine_darter, 0.002)))
-# Empirical PDC WC leg-volume multiplier: R1 = 64 * 12.4 = 794 legs; R2-Final = 63 * ~22 legs = 1,386 legs (total ~2,180 legs = 2.75x R1)
-lam_9d_r1  <- -sum(log(pmax(1e-6, 1 - coalesce(props_df$p_nine_darter, 0.002))))
-p_9d_tourn <- 1 - exp(-2.75 * lam_9d_r1)
+lam_9d_r1   <- -sum(log(pmax(1e-6, 1 - coalesce(props_df$p_nine_darter, 0.002))))
+p_9d_tourn  <- p_9d_tourn_dyn
+lam_9d_rem  <- -log(pmax(1e-6, 1 - p_9d_tourn))
 p_170_r1_mean <- mean(coalesce(props_df$p_170_checkout, 0.03))
 exp_180_r1 <- sum(coalesce(props_df$exp_180_total, 5.5))
 exp_180_tourn <- round(exp_180_r1 * 2.85) # R2-F has higher 3DA & longer formats
@@ -1085,7 +1139,7 @@ specials_card <- bind_rows(
     Model_Fair_Odds = c(round(1 / p_9d_tourn, 2), round(1 / p_9d_r1_any, 2), round(exp_180_r1, 0), exp_180_tourn),
     BF_Back = NA_real_, Edge_pp = NA_real_,
     Notes = c(
-      sprintf("Visit-by-visit 501 sim scaled to 127 WC matches (~%.2f exp 9-darters)", 2.75 * lam_9d_r1),
+      sprintf("Dynamic remaining-legs PBP hazard (~%.2f exp 9-darters remaining)", lam_9d_rem),
       sprintf("Across all 64 R1 matches (~%.2f exp 9-darters)", lam_9d_r1),
       sprintf("Value col = Expected Count (avg %.2f per R1 match)", exp_180_r1 / 64),
       "Value col = Projected Total 180s across 127 matches (2025/26 PDC avg ~900-960)"
