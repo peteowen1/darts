@@ -34,3 +34,7 @@ Prioritized engineering and research roadmap following the 2026-12-10 independen
 
 7. **Double-specific accuracy matrix & visit tempo:**
    - Evaluate whether player-specific double-preference mismatch (`D20/D16/D8/D10/Bull`) from DartConnect visit logs adds strictly causal LL lift on Checkout / Highest-Checkout props.
+
+8. **Wire Dual-Track `SOAE`/`COAE` & Live `wp_neutral`/`wp_full` into ITG exports (`2027` forward):**
+   - Core modules shipped on `dev` (`R/wp_dual_track.R`, `R/visit_dual_track.R`, `data-raw/12_validate_dual_track_wp_visits.R`, `D-11`).
+   - Optionally expose Track A `SOAE`/`COAE` and clutch `wpa_neutral` leaderboards in `export_itg.R` / `darts/ratings.parquet` after `dev -> main` merge.
