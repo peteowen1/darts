@@ -12,6 +12,7 @@ A tibble with columns \code{round}, \code{round_name}, \code{best_of_sets},
 }
 \description{
 128-player bracket (Round 1 = L128 through Round 7 = Final).
-Sets are best of 5 legs (first to 3 legs). From Round 2 onwards, the
-deciding set requires winning by 2 clear legs with a sudden-death leg at 5-5.
+Sets are best of 5 legs (first to 3 legs). Under the 2026/27 128-player
+format, all rounds (R1 through Final) use the win-by-2 deciding-set
+tiebreak with a sudden-death leg at 5-5.
 }
