@@ -40,7 +40,7 @@ test_that("predict_total_180s_dp_nb_gh satisfies format defaults, monotonicity, 
   expect_equal(p_leg$k_disp, 8.0)
 
   expect_equal(p_wgp$format, "WGP_DIDO")
-  expect_equal(p_wgp$stage_m, 0.80)
+  expect_equal(p_wgp$stage_m, 0.733)
   expect_equal(p_wgp$k_disp, 30.0)
 
   # Marginalized leg distributions sum to 1
@@ -168,11 +168,22 @@ test_that("predict_180s_h3_matchup satisfies exact symmetry, valid simplex, mono
     expect_true(all(ab$p_over > 0 & ab$p_over < 1))
   }
 
-  # Double-In reduces expected total 180s
+  # Double-In reduces expected total 180s via dynamic 3DA scoring-visit physics ((E[SV/leg] - 1) / E[SV/leg])
   p_501 <- predict_180s_h3_matchup(p_a, p_b, first_to = 3L, is_sets = TRUE, double_in = FALSE)
   p_dido <- predict_180s_h3_matchup(p_a, p_b, first_to = 3L, is_sets = TRUE, double_in = TRUE)
   expect_lt(p_dido$exp_180_total, p_501$exp_180_total)
   expect_equal(p_dido$format, "WGP_DIDO")
+  expect_true(p_dido$stage_m > 0.70 && p_dido$stage_m < 0.75)
+  p_dido_low <- predict_180s_h3_matchup(
+    list(avg_skill = 85.0), list(avg_skill = 85.0),
+    first_to = 3L, is_sets = TRUE, double_in = TRUE
+  )
+  expect_gt(p_dido_low$stage_m, p_dido$stage_m)
+
+  # TV stage (is_stage = 1) applies calibrated r_tot_mult_stage = 1.25 vs floor 2.50
+  p_flr <- predict_180s_h3_matchup(p_a, p_b, first_to = 6L, is_sets = FALSE, is_stage = 0L)
+  p_stg <- predict_180s_h3_matchup(p_a, p_b, first_to = 6L, is_sets = FALSE, is_stage = 1L)
+  expect_lt(p_stg$r_tot, p_flr$r_tot)
 
   # Edge / unseen players (NULL, empty list, NaN/Inf fields): zero NaNs and valid outputs
   unseen_a <- list(avg_skill = NA_real_, wsv_365 = 0, t19_share = NaN, f9_avg = Inf)
@@ -201,6 +212,9 @@ test_that("predict_180s_h3_matchup satisfies exact symmetry, valid simplex, mono
   expect_equal(js$engine$k_disp_legs, 1500)
   expect_equal(js$engine$sd_form_mult, 0)
   expect_equal(js$engine$r_tot_mult, 2.5)
+  expect_equal(js$engine$r_tot_mult_stage, 1.25)
+  expect_equal(js$engine$stage_m_dido, 0.733)
+  expect_true(isTRUE(js$engine$dido_sv_physics))
   expect_equal(js$engine$nv_visits, 5)
   expect_equal(js$engine$vol_disp_alpha, -1.5)
   expect_true(isTRUE(js$engine$exact_dp_leg_mix_3way))

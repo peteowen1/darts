@@ -14,7 +14,7 @@ NULL
 TOTAL_180S_FORMAT_DEFAULTS <- list(
   SET_PLAY = list(stage_m = 1.00, k_disp = 30.0),
   LEG_PLAY = list(stage_m = 1.00, k_disp = 8.0),
-  WGP_DIDO = list(stage_m = 0.80, k_disp = 30.0)
+  WGP_DIDO = list(stage_m = 0.733, k_disp = 30.0)
 )
 
 #' Canonical model identifier for Wave 3 180s champion
@@ -74,6 +74,9 @@ MODEL_180S_H3_DEFAULTS <- structure(
     k_disp_sets = 30.0,
     sd_form_mult = 0.0,
     r_tot_mult = 2.50,
+    r_tot_mult_stage = 1.25,
+    stage_m_dido = 0.733,
+    dido_sv_physics = TRUE,
     nv_visits = 5.0,
     vol_disp_alpha = -1.50,
     pm_stats = list(
@@ -916,6 +919,22 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
   list(Z1 = Z1, Z2 = Z2, stats = stats_obj)
 }
 
+#' Physics-derived Double-In (WGP) 180s retention multiplier
+#'
+#' In 501 Double-In Double-Out, Visit 1 must open on a double (cannot score 180),
+#' removing 1 scoring visit out of `E[SV/leg] = clamp(3.881 - 0.0348 * (mean_3da - 90), 3.0, 4.8)`
+#' fitted on pre-holdout DartConnect PBP (`n = 11,282`). Returns `(E[SV/leg] - 1) / E[SV/leg]`
+#' (~0.733 at 93.5 3DA, 0.717 at 100 3DA, 0.753 at 85 3DA).
+#' @keywords internal
+.h3_dido_stage_m <- function(avg1, avg2, default_m = 0.733) {
+  a1 <- as.numeric(avg1)
+  a2 <- as.numeric(avg2)
+  ok <- is.finite(a1) & is.finite(a2)
+  mean_3da <- ifelse(ok, 0.5 * (a1 + a2), NA_real_)
+  e_sv <- pmin(4.8, pmax(3.0, 3.881 - 0.0348 * (mean_3da - 90.0)))
+  ifelse(ok, (e_sv - 1.0) / e_sv, as.numeric(default_m))
+}
+
 .h3_eval_core <- function(df,
                           r1,
                           r2,
@@ -928,6 +947,8 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
                           nv_visits = 5.0,
                           vol_disp_alpha = 0.0,
                           double_in_v = NULL,
+                          stage_m_dido = 0.733,
+                          dido_sv_physics = TRUE,
                           first_to_legs = 3L,
                           round_ph = TRUE,
                           lm_list = NULL,
@@ -937,8 +958,15 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
   n <- nrow(df)
   is_sets_v <- as.logical(df$is_sets)
   is_dido <- if (!is.null(double_in_v)) rep_len(as.logical(double_in_v), n) else rep(FALSE, n)
+  dido_m_v <- if (isTRUE(dido_sv_physics) && all(c("p1_avg_skill", "p2_avg_skill") %in% names(df))) {
+    .h3_dido_stage_m(df$p1_avg_skill, df$p2_avg_skill, default_m = stage_m_dido)
+  } else if (isTRUE(dido_sv_physics) && all(c("p1_avg", "p2_avg") %in% names(df))) {
+    .h3_dido_stage_m(df$p1_avg, df$p2_avg, default_m = stage_m_dido)
+  } else {
+    rep_len(as.numeric(stage_m_dido), n)
+  }
   stage_m <- data.table::fifelse(
-    is_dido, 0.80,
+    is_dido, dido_m_v,
     1.00
   )
   k_d <- data.table::fifelse(is_sets_v | is_dido, as.numeric(k_disp_sets), as.numeric(k_disp_legs))
@@ -2052,8 +2080,19 @@ predict_180s_h3_matchup <- function(p1_feat,
   k_sets <- mod$k_disp_sets %||% 30.0
   nv_use <- mod$nv_visits %||% 5.0
   vda_use <- mod$vol_disp_alpha %||% 0.0
+  dido_base <- mod$stage_m_dido %||% 0.733
+  dido_phys <- if (is.null(mod$dido_sv_physics)) TRUE else isTRUE(mod$dido_sv_physics)
+  r_tot_mult_eff <- if (as.integer(is_stage) == 1L && !is.null(mod$r_tot_mult_stage) && is.finite(mod$r_tot_mult_stage)) {
+    as.numeric(mod$r_tot_mult_stage)
+  } else {
+    as.numeric(mod$r_tot_mult)
+  }
   k_d_eff <- if (is_s || is_d) k_sets else mod$k_disp_legs
-  sm_eff <- if (is_d) 0.80 else 1.00
+  sm_eff <- if (is_d) {
+    if (dido_phys) .h3_dido_stage_m(s1$avg_skill, s2$avg_skill, default_m = dido_base)[1L] else as.numeric(dido_base)
+  } else {
+    1.00
+  }
   max_legs_est <- if (is_s) (2L * ft - 1L) * (2L * ftl - 1L) else (2L * ft - 1L)
   m_hi <- max(r1_adj, r2_adj) * sm_eff * max_legs_est
   kmax_use <- max(35L, min(140L, as.integer(ceiling(m_hi + 6.0 * sqrt(m_hi + m_hi^2 / max(1.0, k_d_eff))))))
@@ -2079,11 +2118,13 @@ predict_180s_h3_matchup <- function(p1_feat,
       eta_scale = mod$eta_scale,
       k_disp_legs = mod$k_disp_legs,
       sd_form_mult = mod$sd_form_mult,
-      r_tot_mult = mod$r_tot_mult,
+      r_tot_mult = r_tot_mult_eff,
       k_disp_sets = k_sets,
       nv_visits = nv_use,
       vol_disp_alpha = vda_use,
       double_in_v = is_d,
+      stage_m_dido = dido_base,
+      dido_sv_physics = dido_phys,
       first_to_legs = ftl,
       round_ph = FALSE,
       lm_list = lm_list_s,
@@ -2103,11 +2144,13 @@ predict_180s_h3_matchup <- function(p1_feat,
     eta_scale = mod$eta_scale,
     k_disp_legs = mod$k_disp_legs,
     sd_form_mult = mod$sd_form_mult,
-    r_tot_mult = mod$r_tot_mult,
+    r_tot_mult = r_tot_mult_eff,
     k_disp_sets = k_sets,
     nv_visits = nv_use,
     vol_disp_alpha = vda_use,
     double_in_v = is_d,
+    stage_m_dido = dido_base,
+    dido_sv_physics = dido_phys,
     first_to_legs = ftl,
     round_ph = FALSE,
     lm_list = lm_list_s,
@@ -2420,6 +2463,7 @@ write_180s_model_json <- function(model = NULL, path) {
       k_disp_sets = as.numeric(mod$k_disp_sets %||% 30.0),
       sd_form_mult = as.numeric(mod$sd_form_mult),
       r_tot_mult = as.numeric(mod$r_tot_mult),
+      r_tot_mult_stage = as.numeric(mod$r_tot_mult_stage %||% 1.25),
       nv_visits = if (is.finite(mod$nv_visits %||% 5.0)) as.numeric(mod$nv_visits %||% 5.0) else NULL,
       vol_disp_alpha = as.numeric(mod$vol_disp_alpha %||% 0.0),
       exact_dp_leg_mix_3way = TRUE,
@@ -2431,7 +2475,8 @@ write_180s_model_json <- function(model = NULL, path) {
       stage_m_leg_stage = 1.00,
       stage_m_leg_floor = 1.00,
       stage_m_sets = 1.00,
-      stage_m_dido = 0.80,
+      stage_m_dido = as.numeric(mod$stage_m_dido %||% 0.733),
+      dido_sv_physics = if (is.null(mod$dido_sv_physics)) TRUE else isTRUE(mod$dido_sv_physics),
       form_coupling_slope = 0.55,
       gh_z = gh_z,
       gh_w = gh_w
