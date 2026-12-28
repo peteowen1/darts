@@ -61,6 +61,38 @@ jobs:
           # Non-blocking so the main ratings still publish, but the failure is
           # recorded and fails the final step instead of leaving a green run.
           python data-raw/11_build_wc2027_explorer.py || { echo "::warning::WC 2027 explorer parquet build failed"; echo "explorer_failed=1" >> "$GITHUB_ENV"; }
+      - name: Build Dual-Track Visit Skill Parquets (SNAPPY)
+        run: |
+          Rscript data-raw/13_export_visit_skill.R
+          python - <<'EOF'
+          import pyarrow.parquet as pq
+          for fname, min_rows, req_cols in [
+              (
+                  "visit-skill.parquet",
+                  500,
+                  {"player_key", "player_name", "last_match_date", "is_active", "n_visits", "n_co_attempts", "soae_per_visit", "soae_45d", "coae_pct", "dual_skill_3da"},
+              ),
+              (
+                  "visit-skill-weekly.parquet",
+                  2000,
+                  {"player_key", "player_name", "ym", "match_date", "soae_per_visit", "coae_pct", "cum_visits"},
+              ),
+          ]:
+              path = f"data-raw/output/itg_r2/{fname}"
+              pf = pq.ParquetFile(path)
+              assert pf.metadata.num_rows >= min_rows, f"{fname} too few rows: {pf.metadata.num_rows}"
+              codecs = {
+                  pf.metadata.row_group(r).column(c).compression
+                  for r in range(pf.num_row_groups)
+                  for c in range(pf.metadata.num_columns)
+              }
+              assert codecs == {"SNAPPY"}, f"{fname} must use SNAPPY compression (hyparquet), got {codecs}"
+              int64_cols = [f.name for f in pf.schema_arrow if str(f.type) == "int64"]
+              assert not int64_cols, f"{fname} has JS-unsafe int64 cols: {int64_cols}"
+              cols = set(pf.schema_arrow.names)
+              assert req_cols.issubset(cols), f"{fname} missing columns: {req_cols - cols}"
+              print(f"Verified {fname}: {pf.metadata.num_rows:,} rows, codecs={codecs}")
+          EOF
       - name: Upload ITG parquets, model JSON & refreshed cache to Cloudflare R2
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_TOKEN }}
@@ -74,6 +106,12 @@ jobs:
             echo "::error::Expected data-raw/output/itg_r2/model_180s_v2.json was not produced by 04_fit_validate_and_sim.R"
             exit 1
           fi
+          for req_vs in visit-skill.parquet visit-skill-weekly.parquet; do
+            if [ ! -f "data-raw/output/itg_r2/${req_vs}" ]; then
+              echo "::error::Expected data-raw/output/itg_r2/${req_vs} was not produced by 13_export_visit_skill.R"
+              exit 1
+            fi
+          done
           put_r2() {
             local key="$1" file="$2" ctype="$3" cc="${4:-}"
             local attempt
