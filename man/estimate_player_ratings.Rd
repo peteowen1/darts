@@ -28,7 +28,7 @@ estimate_player_ratings(
 
 \item{as_of_date}{Reference date for exponential time decay.}
 
-\item{half_life_days}{Exponential decay half-life in days (default \code{150}).}
+\item{half_life_days}{Exponential decay half-life in days (default \code{180}).}
 
 \item{leg_model}{Optional \code{"darts_leg_model"} from \code{\link[=fit_leg_model]{fit_leg_model()}}.}
 

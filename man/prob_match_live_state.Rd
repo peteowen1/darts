@@ -20,6 +20,7 @@ prob_match_live_state(
   tiebreak_deciding_set = TRUE,
   sudden_death_at = 5L,
   p_bull_1 = 0.5,
+  sudden_death_bull_decided = FALSE,
   live_3da_diff = NULL,
   legs_played = NULL
 )
@@ -52,6 +53,10 @@ alternating set parity starting from \code{p1_serves_leg} at \verb{(0, 0)} of cu
 \item{sudden_death_at}{Sudden-death tie score in deciding set (default \code{5L}).}
 
 \item{p_bull_1}{Bull-off win probability for sudden-death leg (default \code{0.5}).}
+
+\item{sudden_death_bull_decided}{Logical; when \code{TRUE} and the match is
+already at \verb{(sudden_death_at, sudden_death_at)} in the deciding set,
+honours \code{p1_serves_leg} directly instead of averaging over \code{p_bull_1}.}
 
 \item{live_3da_diff}{Optional observed \code{(live_3da_1 - live_3da_2) - (pre_3da_1 - pre_3da_2)}
 in-match 3DA residual for Bayesian form-shock updating.}

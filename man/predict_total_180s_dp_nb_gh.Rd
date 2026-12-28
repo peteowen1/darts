@@ -76,7 +76,7 @@ Format calibration defaults (verified strictly OOS on Betfair Exchange
 \code{COMBINED_TOTAL} holdout in \verb{08l_eval_total180s_checkout_betfair_oos.R}):
 \itemize{
 \item \code{SET_PLAY} (\code{is_sets = TRUE}, \code{double_in = FALSE}): \code{stage_m = 1.00}, \code{k_disp = 30.0}
-\item \code{LEG_PLAY} (\code{is_sets = FALSE}, \code{double_in = FALSE}): \code{stage_m = 1.05}, \code{k_disp = 8.0}
+\item \code{LEG_PLAY} (\code{is_sets = FALSE}, \code{double_in = FALSE}): \code{stage_m = 1.00}, \code{k_disp = 8.0}
 \item \code{WGP_DIDO} (\code{double_in = TRUE}): \code{stage_m = 0.80}, \code{k_disp = 30.0}
 }
 }

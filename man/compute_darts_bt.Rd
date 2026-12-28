@@ -8,7 +8,7 @@ compute_darts_bt(
   matches,
   as_of_date = NULL,
   half_life_days = 160,
-  lambda = 8,
+  lambda = 14,
   max_iter = 6L,
   grace_days = 60,
   tau_days = 540,
@@ -24,7 +24,7 @@ compute_darts_bt(
 \item{half_life_days}{Exponential decay half-life in days (default \code{160}).}
 
 \item{lambda}{L2 Ridge regularization strength toward tour-tier prior
-(default \code{8.0}).}
+(default \code{14.0}).}
 
 \item{max_iter}{Maximum IRLS Newton-Raphson iterations (default \code{6L}).}
 
