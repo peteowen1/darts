@@ -207,7 +207,11 @@ http_get_retry <- function(url, headers = NULL, timeout = 30, max_tries = 3) {
   req <- httr2::request(url) |>
     httr2::req_user_agent(DEFAULT_USER_AGENT) |>
     httr2::req_timeout(timeout) |>
-    httr2::req_retry(max_tries = max_tries, backoff = ~ 1.5 ^ .x) |>
+    httr2::req_retry(
+      max_tries = max_tries,
+      backoff = ~ 1.5 ^ .x,
+      retry_on_failure = TRUE
+    ) |>
     httr2::req_error(is_error = \(r) FALSE)
   if (!is.null(headers) && length(headers) > 0) {
     req <- do.call(httr2::req_headers, c(list(.req = req), as.list(headers)))
