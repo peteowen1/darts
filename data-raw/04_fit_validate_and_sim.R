@@ -478,7 +478,8 @@ r1_props <- enrich_r1_props_total_180s(
   double_in = FALSE,
   model_180s = model_180s_h3,
   player_180s_features = p180_feats,
-  is_stage = 1L
+  is_stage = 1L,
+  completed_results = live_res
 )
 
 pairwise_64 <- wc_pairwise_matrix(draw, ratings, model = leg_model_final, max_players = 64L)

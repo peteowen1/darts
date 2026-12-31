@@ -405,11 +405,14 @@ wc_pairwise_matrix <- function(draw_or_players,
     ratings$major_exp <- if ("n_major_matches" %in% names(ratings)) log1p(dplyr::coalesce(ratings$n_major_matches, 0)) else 0
   }
   if (!("rating_sd" %in% names(ratings))) ratings$rating_sd <- 1.5
+  if (!("vol_sd_3da" %in% names(ratings))) {
+    ratings$vol_sd_3da <- if ("vol_sd" %in% names(ratings)) ratings$vol_sd else 5.8
+  }
   pl <- draw_or_players |>
     dplyr::select(player_key, player_name) |>
     dplyr::distinct(player_key, .keep_all = TRUE) |>
     dplyr::left_join(
-      ratings |> dplyr::select(player_key, itg_rating, avg_skill, bt_theta, finishing_cva, stage_delta, stage_split_eb, major_exp, rating_sd),
+      ratings |> dplyr::select(player_key, itg_rating, avg_skill, bt_theta, finishing_cva, stage_delta, stage_split_eb, major_exp, rating_sd, vol_sd_3da),
       by = "player_key"
     ) |>
     dplyr::mutate(
@@ -420,7 +423,8 @@ wc_pairwise_matrix <- function(draw_or_players,
       stage_delta = dplyr::coalesce(stage_delta, 0),
       stage_split_eb = dplyr::coalesce(stage_split_eb, 0),
       major_exp = dplyr::coalesce(major_exp, 0),
-      rating_sd = dplyr::coalesce(rating_sd, 4.5)
+      rating_sd = dplyr::coalesce(rating_sd, 4.5),
+      vol_sd_3da = dplyr::coalesce(vol_sd_3da, 5.8)
     ) |>
     dplyr::arrange(dplyr::desc(itg_rating)) |>
     dplyr::slice_head(n = as.integer(max_players))
@@ -445,10 +449,11 @@ wc_pairwise_matrix <- function(draw_or_players,
     pl$major_exp[ii], pl$major_exp[jj],
     model = model
   )
+  vol_mult <- sqrt(0.5 * (pl$vol_sd_3da[ii]^2 + pl$vol_sd_3da[jj]^2)) / 5.8
   ep_var <- (ep_sc * eta_per_3da)^2 * (pl$rating_sd[ii]^2 + pl$rating_sd[jj]^2)
   sd_for <- function(ft_sets) {
     # Same empirically validated long-match dampening as simulate_wc_bracket()
-    sqrt((msd_sets * sqrt(3 / ft_sets)^0.35)^2 + ep_var)
+    sqrt((msd_sets * sqrt(3 / ft_sets)^0.35 * vol_mult)^2 + ep_var)
   }
   p5  <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(3L), "sets", 3L, 3L, lp$p_bull_1, FALSE)
   p7  <- prob_match_integrated(lp$eta_skill, model$b0, sd_for(4L), "sets", 4L, 3L, lp$p_bull_1, TRUE)

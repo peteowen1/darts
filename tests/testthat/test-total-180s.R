@@ -180,13 +180,19 @@ test_that("predict_180s_h3_matchup satisfies exact symmetry, valid simplex, mono
   )
   expect_gt(p_dido_low$stage_m, p_dido$stage_m)
 
-  # TV stage (is_stage = 1) applies calibrated TV-stage leg dispersion (k_disp_legs_stage = 8.0,
-  # k_disp_3way_stage = 12.0, r_tot_mult_stage = 1.25) vs floor (k_disp_legs = 1500, r_tot_mult = 2.50)
+  # TV stage (is_stage = 1) applies unified bivariate shared-lognormal NB dispersion
+  # (k_disp_legs_stage = 20.0, k_disp_3way_stage = 20.0, stage_shared_sigma = 0.20,
+  # r_tot_mult_stage = 1.00) vs floor (k_disp_legs = 1500, r_tot_mult = 2.50, zero shared shock)
   p_flr <- predict_180s_h3_matchup(p_a, p_b, first_to = 6L, is_sets = FALSE, is_stage = 0L)
   p_stg <- predict_180s_h3_matchup(p_a, p_b, first_to = 6L, is_sets = FALSE, is_stage = 1L)
   expect_lt(p_stg$r_tot, p_flr$r_tot)
-  expect_equal(p_stg$k_disp, 8.0)
+  expect_equal(p_stg$k_disp, 20.0)
   expect_equal(p_flr$k_disp, 1500.0)
+  # Positive shared match-pace shock raises Tie probability at fixed marginal k
+  mod_sh0 <- modifyList(MODEL_180S_H3_DEFAULTS, list(stage_shared_sigma = 0.0))
+  p_stg_sh0 <- predict_180s_h3_matchup(p_a, p_b, first_to = 6L, is_sets = FALSE, is_stage = 1L, model = mod_sh0)
+  expect_gt(p_stg$p_most_180_tie, p_stg_sh0$p_most_180_tie)
+  expect_lt(p_stg$r_tot, p_stg_sh0$r_tot)
 
   # Long TV stage leg-play (FT16 Matchplay/Grand Slam) stays genuinely overdispersed (not Poisson r_tot ~ 85+)
   p_ft16_stg <- predict_180s_h3_matchup(p_a, p_b, first_to = 16L, is_sets = FALSE, is_stage = 1L)
@@ -242,12 +248,13 @@ test_that("predict_180s_h3_matchup satisfies exact symmetry, valid simplex, mono
   js <- jsonlite::fromJSON(jf)
   expect_equal(js$model_version, "m37c_player_vol_disp_opp_x_3da")
   expect_equal(js$engine$k_disp_legs, 1500)
-  expect_equal(js$engine$k_disp_legs_stage, 8)
-  expect_equal(js$engine$k_disp_3way_stage, 12)
+  expect_equal(js$engine$k_disp_legs_stage, 20)
+  expect_equal(js$engine$k_disp_3way_stage, 20)
+  expect_equal(js$engine$stage_shared_sigma, 0.2)
   expect_equal(js$engine$beta_3da_transport, 0.02)
   expect_equal(js$engine$sd_form_mult, 0)
   expect_equal(js$engine$r_tot_mult, 2.5)
-  expect_equal(js$engine$r_tot_mult_stage, 1.25)
+  expect_equal(js$engine$r_tot_mult_stage, 1)
   expect_equal(js$engine$stage_m_dido, 0.733)
   expect_true(isTRUE(js$engine$dido_sv_physics))
   expect_equal(js$engine$nv_visits, 5)
@@ -347,12 +354,13 @@ test_that("fit_180s_model_h3 and predict_180s_h3_batch match locked autoresearch
   expect_equal(mod$b0, 0.45)
   expect_equal(mod$eta_scale, 0.80)
   expect_equal(mod$k_disp_legs, 1500.0)
-  expect_equal(mod$k_disp_legs_stage, 8.0)
-  expect_equal(mod$k_disp_3way_stage, 12.0)
+  expect_equal(mod$k_disp_legs_stage, 20.0)
+  expect_equal(mod$k_disp_3way_stage, 20.0)
+  expect_equal(mod$stage_shared_sigma, 0.20)
   expect_equal(mod$beta_3da_transport, 0.02)
   expect_equal(mod$sd_form_mult, 0.0)
   expect_equal(mod$r_tot_mult, 2.50)
-  expect_equal(mod$r_tot_mult_stage, 1.25)
+  expect_equal(mod$r_tot_mult_stage, 1.00)
   expect_equal(mod$nv_visits, 5.0)
   expect_equal(mod$vol_disp_alpha, -1.50)
 
@@ -364,9 +372,83 @@ test_that("fit_180s_model_h3 and predict_180s_h3_batch match locked autoresearch
   ll_most <- -mean(log(pmin(1 - 1e-6, pmax(1e-6, p_act))))
   ll_joint <- 0.5 * (ll_tot + ll_most)
 
-  # Exact floor parity preserved + stage OOS improved (2.038173 -> 2.037738, 0.996762 -> 0.996668)
-  expect_equal(ll_tot, 2.037738, tolerance = 1e-4)
-  expect_equal(ll_most, 0.996668, tolerance = 1e-4)
-  expect_equal(ll_joint, 1.517203, tolerance = 1e-4)
+  # Exact floor parity preserved + unified TV-stage shared-lognormal NB improves Total & Joint LL
+  expect_equal(ll_tot, 2.037714, tolerance = 1e-4)
+  expect_equal(ll_most, 0.996689, tolerance = 1e-4)
+  expect_equal(ll_joint, 1.517201, tolerance = 1e-4)
   expect_true(all(abs(pred$p_most_1 + pred$p_most_tie + pred$p_most_2 - 1.0) < 1e-12))
+})
+
+test_that("enrich_r1_props_total_180s propagates live completed_results momentum and Masters DC IDs use Bo3-leg sets", {
+  pbp_syn <- tibble::tibble(
+    player_key = c("alpha", "beta"),
+    match_date = as.Date(c("2026-11-15", "2026-11-15")),
+    legs_played = c(12L, 12L),
+    n_180 = c(4L, 2L),
+    pbp_3da = c(95.0, 92.0)
+  )
+  ratings_syn <- tibble::tibble(
+    player_key = c("alpha", "beta"),
+    player_name = c("Alpha", "Beta"),
+    itg_rating = c(94.0, 92.0),
+    avg_skill = c(94.0, 92.0),
+    bt_theta = c(0.4, 0.2),
+    finishing_cva = c(0.0, 0.0),
+    stage_delta = c(0.0, 0.0),
+    major_exp = c(2.0, 2.0),
+    vol_sd_3da = c(5.8, 5.8)
+  )
+  r1_in <- tibble::tibble(
+    r1_match = 1L, p1_key = "alpha", p2_key = "beta",
+    player1 = "Alpha", player2 = "Beta",
+    exp_180_p1 = 2.0, exp_180_p2 = 1.5, exp_180_total = 3.5
+  )
+  live_hot <- tibble::tibble(
+    p1_key = "alpha", p2_key = "gamma",
+    p1_avg = 108.0, p2_avg = 90.0
+  )
+  out_base <- enrich_r1_props_total_180s(r1_in, ratings_syn, pbp_syn, as_of_date = as.Date("2026-12-01"), leg_model = fit_leg_model())
+  out_hot  <- enrich_r1_props_total_180s(r1_in, ratings_syn, pbp_syn, as_of_date = as.Date("2026-12-01"), leg_model = fit_leg_model(), completed_results = live_hot)
+  expect_gt(out_hot$p_most_180_1[1], out_base$p_most_180_1[1])
+  expect_gt(out_hot$exp_180_p1[1], out_base$exp_180_p1[1])
+
+  # DartConnect Winmau World Masters event IDs map to Bo3-leg set-play in build_180s_h3_training_data()
+  am_m <- tibble::tibble(
+    match_id = c("wm1", "pc1"),
+    match_date = as.Date(c("2026-01-28", "2026-02-01")),
+    tournament = c("pdcmastersprelim26", "pc01"),
+    year = c(2026L, 2026L),
+    tier = c("major_tv", "players_championship"),
+    round = c("AP", "L64"),
+    is_sets = c(FALSE, FALSE),
+    p1_key = c("alpha", "alpha"), p2_key = c("beta", "beta"),
+    p1_score = c(3L, 6L), p2_score = c(2L, 4L),
+    p1_avg = c(95.0, 95.0), p2_avg = c(92.0, 92.0)
+  )
+  pm_m <- tibble::tibble(
+    match_id = c("wm1", "wm1", "pc1", "pc1"),
+    player_key = c("alpha", "beta", "alpha", "beta"),
+    match_date = as.Date(c("2026-01-28", "2026-01-28", "2026-02-01", "2026-02-01")),
+    tier = c("major_tv", "major_tv", "players_championship", "players_championship"),
+    legs_played = c(12L, 12L, 10L, 10L),
+    n_180 = c(3L, 2L, 2L, 1L),
+    n_scoring_visits = c(35L, 35L, 30L, 30L),
+    n_140_plus = c(8L, 6L, 7L, 5L),
+    first9_avg = c(102.0, 98.0, 102.0, 98.0),
+    scoring_sd = c(35.0, 35.0, 35.0, 35.0),
+    cva = c(0.0, 0.0, 0.0, 0.0),
+    co_attempts = c(6L, 5L, 5L, 4L),
+    avg_darts_won = c(15.0, 15.5, 15.0, 15.5),
+    legs_won = c(7L, 5L, 6L, 4L)
+  )
+  tr_m <- build_180s_h3_training_data(am_m, pm_m)
+  expect_true(isTRUE(tr_m$is_sets[tr_m$match_id == "wm1"]))
+  expect_equal(tr_m$first_to_legs[tr_m$match_id == "wm1"], 2L)
+  expect_false(isTRUE(tr_m$is_sets[tr_m$match_id == "pc1"]))
+  expect_equal(tr_m$first_to_legs[tr_m$match_id == "pc1"], 3L)
+
+  # Mixed vector first_to_legs inside predict_180s_h3_batch gives exact Masters Bo3-leg exp_legs
+  pr_mix <- predict_180s_h3_batch(MODEL_180S_H3_DEFAULTS, tr_m)
+  expect_gt(pr_mix$exp_legs[pr_mix$match_id == "wm1"], 10.0)
+  expect_lt(pr_mix$exp_legs[pr_mix$match_id == "wm1"], 13.0)
 })

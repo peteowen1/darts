@@ -76,5 +76,5 @@ utils::globalVariables(c(
   "sssd", "stg_180_diff_eb", "t19_17x_share", "t19_share", "vol_sd_h3",
   "w140_365", "w17x_365", "w180_120", "w180_240", "w180_365", "w180_60",
   "w180_flr", "w180_stg", "wl_120", "wl_240", "wl_365", "wl_60", "wl_flr",
-  "wl_stg", "wsv_365", "wt19_365"
+  "wl_stg", "wsv_365", "wt19_365", "is_masters_sets", "vol_sd_3da"
 ))
