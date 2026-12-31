@@ -1624,8 +1624,20 @@ predict_match <- function(player1,
   itg1 <- if (nrow(r1) > 0L && !is.na(r1$itg_rating[1])) r1$itg_rating[1] else default_avg
   itg2 <- if (nrow(r2) > 0L && !is.na(r2$itg_rating[1])) r2$itg_rating[1] else default_avg
 
-  vol1 <- if (nrow(r1) > 0L && "vol_sd" %in% names(r1) && is.finite(r1$vol_sd[1])) r1$vol_sd[1] else 5.8
-  vol2 <- if (nrow(r2) > 0L && "vol_sd" %in% names(r2) && is.finite(r2$vol_sd[1])) r2$vol_sd[1] else 5.8
+  vol1 <- if (nrow(r1) > 0L && "vol_sd_3da" %in% names(r1) && is.finite(r1$vol_sd_3da[1])) {
+    r1$vol_sd_3da[1]
+  } else if (nrow(r1) > 0L && "vol_sd" %in% names(r1) && is.finite(r1$vol_sd[1])) {
+    r1$vol_sd[1]
+  } else {
+    5.8
+  }
+  vol2 <- if (nrow(r2) > 0L && "vol_sd_3da" %in% names(r2) && is.finite(r2$vol_sd_3da[1])) {
+    r2$vol_sd_3da[1]
+  } else if (nrow(r2) > 0L && "vol_sd" %in% names(r2) && is.finite(r2$vol_sd[1])) {
+    r2$vol_sd[1]
+  } else {
+    5.8
+  }
   vol_mult <- sqrt(0.5 * (vol1^2 + vol2^2)) / 5.8
 
   lp0 <- predict_leg_probs(avg1, avg2, bt1, bt2, cva1, cva2, stg1, stg2, maj1, maj2, model = model)

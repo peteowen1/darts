@@ -485,3 +485,19 @@ test_that("cross-tier epistemic uncertainty widens rating_sd for regional qualif
   expect_gt(p_wide, 0.5)
   expect_lt(p_wide, p_tight)
 })
+
+test_that("predict_match honours vol_sd_3da heteroscedastic volatility", {
+  rat_metro <- tibble::tibble(
+    player_key = c("p1", "p2"), player_name = c("P1", "P2"),
+    itg_rating = c(96.0, 90.0), avg_skill = c(96.0, 90.0),
+    bt_theta = c(0.6, 0.0), finishing_cva = c(0.0, 0.0),
+    stage_delta = c(0.0, 0.0), major_exp = c(2.0, 2.0),
+    rating_sd = c(1.0, 1.0), vol_sd_3da = c(4.2, 4.2)
+  )
+  rat_bomber <- rat_metro
+  rat_bomber$vol_sd_3da <- c(7.5, 7.5)
+  p_metro <- predict_match("P1", "P2", rat_metro, format = "legs", first_to = 6L)$p_win_1
+  p_bomber <- predict_match("P1", "P2", rat_bomber, format = "legs", first_to = 6L)$p_win_1
+  expect_gt(p_metro, p_bomber)
+  expect_gt(p_bomber, 0.5)
+})

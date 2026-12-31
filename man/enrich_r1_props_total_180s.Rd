@@ -16,7 +16,8 @@ enrich_r1_props_total_180s(
   model_180s = NULL,
   player_180s_features = NULL,
   visits = NULL,
-  is_stage = 1L
+  is_stage = 1L,
+  completed_results = NULL
 )
 }
 \arguments{
@@ -47,6 +48,11 @@ enrich_r1_props_total_180s(
 \code{\link[=compute_player_180s_features]{compute_player_180s_features()}} if \code{match_pbp} lacks T19 columns.}
 
 \item{is_stage}{Integer \code{1L} for TV/stage events (default \code{1L}).}
+
+\item{completed_results}{Optional data frame of completed matches from the
+current tournament passed to \code{\link[=apply_live_tournament_momentum]{apply_live_tournament_momentum()}} before
+pricing (ensures live WC/Major R2+ 180s props include within-tournament
+3DA momentum).}
 }
 \value{
 Updated \code{r1_props} tibble with Wave 2 H3 Total 180s & Most 180s columns.
