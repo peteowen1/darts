@@ -553,7 +553,8 @@ ratings_web <- enrich_ratings_dna(
     stg_180_diff_eb = coalesce(stg_180_diff_eb, 0.0),
     ev_weight_180 = coalesce(ev_weight_180, 0.0),
     pbp_wl_f = coalesce(pbp_wl_f, 0.0),
-    pbp_wl_h3 = coalesce(pbp_wl_h3, 0.0)
+    pbp_wl_h3 = coalesce(pbp_wl_h3, 0.0),
+    pbp_avg_h3 = coalesce(pbp_avg_h3, avg_skill)
   )
 matches_web <- all_matches |>
   filter(year >= 2025L, tier != "regional" | p1_key %in% draw$player_key | p2_key %in% draw$player_key)

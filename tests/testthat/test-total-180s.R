@@ -180,10 +180,40 @@ test_that("predict_180s_h3_matchup satisfies exact symmetry, valid simplex, mono
   )
   expect_gt(p_dido_low$stage_m, p_dido$stage_m)
 
-  # TV stage (is_stage = 1) applies calibrated r_tot_mult_stage = 1.25 vs floor 2.50
+  # TV stage (is_stage = 1) applies calibrated TV-stage leg dispersion (k_disp_legs_stage = 8.0,
+  # k_disp_3way_stage = 12.0, r_tot_mult_stage = 1.25) vs floor (k_disp_legs = 1500, r_tot_mult = 2.50)
   p_flr <- predict_180s_h3_matchup(p_a, p_b, first_to = 6L, is_sets = FALSE, is_stage = 0L)
   p_stg <- predict_180s_h3_matchup(p_a, p_b, first_to = 6L, is_sets = FALSE, is_stage = 1L)
   expect_lt(p_stg$r_tot, p_flr$r_tot)
+  expect_equal(p_stg$k_disp, 8.0)
+  expect_equal(p_flr$k_disp, 1500.0)
+
+  # Long TV stage leg-play (FT16 Matchplay/Grand Slam) stays genuinely overdispersed (not Poisson r_tot ~ 85+)
+  p_ft16_stg <- predict_180s_h3_matchup(p_a, p_b, first_to = 16L, is_sets = FALSE, is_stage = 1L)
+  p_ft16_flr <- predict_180s_h3_matchup(p_a, p_b, first_to = 16L, is_sets = FALSE, is_stage = 0L)
+  expect_lt(p_ft16_stg$r_tot, 25.0)
+  expect_gt(p_ft16_stg$r_tot, 5.0)
+  expect_gt(p_ft16_flr$r_tot, 2.0 * p_ft16_stg$r_tot)
+  expect_true(all(diff(p_ft16_stg$p_over) <= 1e-12))
+
+  # Bayesian 3DA-transport: when current avg_skill > historical pbp_avg_h3, rate_180 transports up;
+  # when pbp_avg_h3 == avg_skill, matches beta_3da_transport = 0 identically; preserves swap symmetry
+  p_a_rise <- modifyList(p_a, list(pbp_avg_h3 = 97.5))
+  p_a_same <- modifyList(p_a, list(pbp_avg_h3 = p_a$avg_skill))
+  p_a_drop <- modifyList(p_a, list(pbp_avg_h3 = 105.5))
+  p_b_base <- modifyList(p_b, list(pbp_avg_h3 = p_b$avg_skill))
+  r_rise <- predict_180s_h3_matchup(p_a_rise, p_b_base, eta_skill = 0.65, first_to = 6L, is_sets = FALSE, is_stage = 1L)
+  r_same <- predict_180s_h3_matchup(p_a_same, p_b_base, eta_skill = 0.65, first_to = 6L, is_sets = FALSE, is_stage = 1L)
+  r_drop <- predict_180s_h3_matchup(p_a_drop, p_b_base, eta_skill = 0.65, first_to = 6L, is_sets = FALSE, is_stage = 1L)
+  expect_gt(r_rise$exp_180_p1, r_same$exp_180_p1)
+  expect_lt(r_drop$exp_180_p1, r_same$exp_180_p1)
+  expect_gt(r_rise$p_most_180_1, r_same$p_most_180_1)
+  mod_bt0 <- modifyList(MODEL_180S_H3_DEFAULTS, list(beta_3da_transport = 0.0))
+  r_bt0 <- predict_180s_h3_matchup(p_a_same, p_b_base, eta_skill = 0.65, first_to = 6L, is_sets = FALSE, is_stage = 1L, model = mod_bt0)
+  expect_equal(r_same$exp_180_total, r_bt0$exp_180_total, tolerance = 1e-12)
+  r_rise_swap <- predict_180s_h3_matchup(p_b_base, p_a_rise, eta_skill = -0.65, first_to = 6L, is_sets = FALSE, is_stage = 1L)
+  expect_equal(r_rise$exp_180_p1, r_rise_swap$exp_180_p2, tolerance = 1e-12)
+  expect_equal(r_rise$p_most_180_1, r_rise_swap$p_most_180_2, tolerance = 1e-12)
 
   # Edge / unseen players (NULL, empty list, NaN/Inf fields): zero NaNs and valid outputs
   unseen_a <- list(avg_skill = NA_real_, wsv_365 = 0, t19_share = NaN, f9_avg = Inf)
@@ -195,10 +225,12 @@ test_that("predict_180s_h3_matchup satisfies exact symmetry, valid simplex, mono
   expect_equal(eu$p_most_180_1 + eu$p_most_180_tie + eu$p_most_180_2, 1.0, tolerance = 1e-12)
   expect_equal(eu$p_most_180_1, eu$p_most_180_2, tolerance = 1e-12)
 
-  # compute_player_180s_features on empty PBP + unseen players yields zero NaNs
+  # compute_player_180s_features on empty PBP + unseen players yields zero NaNs & exports pbp_avg_h3
   rat_edge <- tibble::tibble(player_key = c("unseen1", "unseen2"), avg_skill = c(83.0, NA_real_), vol_sd_3da = c(5.8, NA_real_))
   pf_empty <- compute_player_180s_features(tibble::tibble(), ratings = rat_edge)
   expect_equal(nrow(pf_empty), 2L)
+  expect_true("pbp_avg_h3" %in% names(pf_empty))
+  expect_equal(pf_empty$pbp_avg_h3[1], 83.0, tolerance = 1e-12)
   for (cn in setdiff(names(pf_empty), "player_key")) {
     expect_true(all(is.finite(pf_empty[[cn]])), info = paste("non-finite in", cn))
   }
@@ -210,6 +242,9 @@ test_that("predict_180s_h3_matchup satisfies exact symmetry, valid simplex, mono
   js <- jsonlite::fromJSON(jf)
   expect_equal(js$model_version, "m37c_player_vol_disp_opp_x_3da")
   expect_equal(js$engine$k_disp_legs, 1500)
+  expect_equal(js$engine$k_disp_legs_stage, 8)
+  expect_equal(js$engine$k_disp_3way_stage, 12)
+  expect_equal(js$engine$beta_3da_transport, 0.02)
   expect_equal(js$engine$sd_form_mult, 0)
   expect_equal(js$engine$r_tot_mult, 2.5)
   expect_equal(js$engine$r_tot_mult_stage, 1.25)
@@ -218,6 +253,7 @@ test_that("predict_180s_h3_matchup satisfies exact symmetry, valid simplex, mono
   expect_equal(js$engine$nv_visits, 5)
   expect_equal(js$engine$vol_disp_alpha, -1.5)
   expect_true(isTRUE(js$engine$exact_dp_leg_mix_3way))
+  expect_true("pbp_avg_h3" %in% js$ratings_player_columns)
   expect_equal(length(js$residual$features), 10L)
   expect_equal(length(js$post_residual$features), 10L)
   expect_equal(js$player_tail$model_version, "h5_t19_cover_shot_tail_truncation")
@@ -311,8 +347,12 @@ test_that("fit_180s_model_h3 and predict_180s_h3_batch match locked autoresearch
   expect_equal(mod$b0, 0.45)
   expect_equal(mod$eta_scale, 0.80)
   expect_equal(mod$k_disp_legs, 1500.0)
+  expect_equal(mod$k_disp_legs_stage, 8.0)
+  expect_equal(mod$k_disp_3way_stage, 12.0)
+  expect_equal(mod$beta_3da_transport, 0.02)
   expect_equal(mod$sd_form_mult, 0.0)
   expect_equal(mod$r_tot_mult, 2.50)
+  expect_equal(mod$r_tot_mult_stage, 1.25)
   expect_equal(mod$nv_visits, 5.0)
   expect_equal(mod$vol_disp_alpha, -1.50)
 
@@ -324,8 +364,9 @@ test_that("fit_180s_model_h3 and predict_180s_h3_batch match locked autoresearch
   ll_most <- -mean(log(pmin(1 - 1e-6, pmax(1e-6, p_act))))
   ll_joint <- 0.5 * (ll_tot + ll_most)
 
-  expect_equal(ll_tot, 2.038173, tolerance = 1e-4)
-  expect_equal(ll_most, 0.996762, tolerance = 1e-4)
-  expect_equal(ll_joint, 1.517468, tolerance = 1e-4)
+  # Exact floor parity preserved + stage OOS improved (2.038173 -> 2.037738, 0.996762 -> 0.996668)
+  expect_equal(ll_tot, 2.037738, tolerance = 1e-4)
+  expect_equal(ll_most, 0.996668, tolerance = 1e-4)
+  expect_equal(ll_joint, 1.517203, tolerance = 1e-4)
   expect_true(all(abs(pred$p_most_1 + pred$p_most_tie + pred$p_most_2 - 1.0) < 1e-12))
 })

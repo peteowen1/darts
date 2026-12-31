@@ -288,7 +288,12 @@ prob_set_scorelines_exact <- function(p_hold_1,
 #' @param tiebreak_deciding_set Logical; deciding-set win-by-2 tiebreak rule.
 #' @param sudden_death_at Integer tied leg score triggering sudden death (default `5L`).
 #' @param bull_slope Log-odds slope for bull-off advantage per unit leg-logit edge
-#'   (default `0.22`, clamped to `[0.40, 0.60]`).
+#'   (default `0.22`, clamped to `[0.40, 0.60]`). Ignored when `p_bull_1` is
+#'   supplied.
+#' @param p_bull_1 Optional known pre-match bull-off probability for Player 1 in
+#'   `[0, 1]` (e.g., `1.0` when Player 1 throws first in Set 1, `0.0` when
+#'   Player 2 throws first). When `NULL` (default), uses `plogis(bull_slope * e)`
+#'   clamped to `[0.40, 0.60]`.
 #' @param gh_k Integer number of Gauss-Hermite quadrature nodes (default `11L`).
 #' @return Named numeric vector of length `2 * first_to_sets` summing to `1.0`.
 #' @export
@@ -300,6 +305,7 @@ prob_set_scorelines_integrated <- function(eta_skill,
                                            tiebreak_deciding_set = TRUE,
                                            sudden_death_at = 5L,
                                            bull_slope = 0.22,
+                                           p_bull_1 = NULL,
                                            gh_k = 11L) {
   msd <- if (is.null(match_form_sd) || is.na(match_form_sd) || match_form_sd <= 0) 0 else as.numeric(match_form_sd)
   if (msd == 0) {
@@ -320,7 +326,11 @@ prob_set_scorelines_integrated <- function(eta_skill,
   e_nodes <- as.numeric(eta_skill)[1L] + msd * gh_z
   ph1 <- stats::plogis(b0 + e_nodes)
   ph2 <- stats::plogis(b0 - e_nodes)
-  pb1 <- pmin(0.60, pmax(0.40, stats::plogis(bull_slope * e_nodes)))
+  pb1 <- if (!is.null(p_bull_1) && is.finite(as.numeric(p_bull_1)[1L])) {
+    rep_len(min(1.0, max(0.0, as.numeric(p_bull_1)[1L])), length(e_nodes))
+  } else {
+    pmin(0.60, pmax(0.40, stats::plogis(bull_slope * e_nodes)))
+  }
 
   mat <- prob_set_scorelines_exact(
     p_hold_1 = ph1,
@@ -330,6 +340,138 @@ prob_set_scorelines_integrated <- function(eta_skill,
     p_bull_1 = pb1,
     tiebreak_deciding_set = isTRUE(tiebreak_deciding_set),
     sudden_death_at = as.integer(sudden_death_at)
+  )
+  out <- as.numeric(crossprod(gh_w, mat))
+  out <- out / sum(out)
+  names(out) <- colnames(mat)
+  out
+}
+
+#' Exact leg-play scoreline distribution via forward dynamic programming
+#'
+#' Computes the exact probability of every terminal leg scoreline
+#' (`L-0, ..., L-(L-1)` for Player 1 wins and `0-L, ..., (L-1)-L` for Player 2
+#' wins) under alternating leg throw-first advantage and pre-match bull-off
+#' probability `p_bull_1`.
+#'
+#' Marginalizing over Player 1 win scorelines (`L-0 .. L-(L-1)`) matches
+#' [prob_match_legs_exact()] to machine precision (`< 1e-12`).
+#'
+#' @param p_hold_1 Probability Player 1 holds throw in a leg.
+#' @param p_hold_2 Probability Player 2 holds throw in a leg.
+#' @param first_to_legs Legs required to win the match (e.g., `6L` for Premier
+#'   League / Euro Tour / Players Championship, `10L` for UK Open / Matchplay).
+#' @param p_bull_1 Probability Player 1 throws first in Leg 1 (`1.0` or `0.0`
+#'   when the pre-match bull-off winner is known; default `0.5`).
+#' @return Numeric matrix with `length(p_hold_1)` rows and `2 * first_to_legs`
+#'   columns named `"L-0", ..., "L-(L-1)", "0-L", ..., "(L-1)-L"`.
+#' @export
+prob_leg_scorelines_exact <- function(p_hold_1,
+                                      p_hold_2,
+                                      first_to_legs = 6L,
+                                      p_bull_1 = 0.5) {
+  L <- as.integer(first_to_legs)
+  n_vec <- max(length(p_hold_1), length(p_hold_2), length(p_bull_1))
+  if (length(p_hold_1) != n_vec) p_hold_1 <- rep_len(p_hold_1, n_vec)
+  if (length(p_hold_2) != n_vec) p_hold_2 <- rep_len(p_hold_2, n_vec)
+  if (length(p_bull_1) != n_vec) p_bull_1 <- rep_len(p_bull_1, n_vec)
+
+  p1_break <- 1.0 - p_hold_2
+  stride <- L + 1L
+
+  solve_given_starter <- function(p1_starts_match) {
+    dp <- vector("list", stride * stride)
+    for (idx in seq_len(stride * stride)) dp[[idx]] <- numeric(n_vec)
+    dp[[1L]] <- rep(1.0, n_vec)
+
+    for (k in 0L:(2L * L - 2L)) {
+      a_min <- max(0L, k - (L - 1L))
+      a_max <- min(L - 1L, k)
+      for (a in a_min:a_max) {
+        b <- k - a
+        if (b < 0L || b >= L) next
+        mass <- dp[[a * stride + b + 1L]]
+        p1_serves <- ((a + b) %% 2L == 0L) == p1_starts_match
+        p <- if (p1_serves) p_hold_1 else p1_break
+        dp[[(a + 1L) * stride + b + 1L]] <- dp[[(a + 1L) * stride + b + 1L]] + mass * p
+        dp[[a * stride + (b + 1L) + 1L]] <- dp[[a * stride + (b + 1L) + 1L]] + mass * (1.0 - p)
+      }
+    }
+
+    res <- matrix(0.0, nrow = n_vec, ncol = 2L * L)
+    for (l in 0L:(L - 1L)) {
+      res[, l + 1L]     <- dp[[L * stride + l + 1L]]
+      res[, L + l + 1L] <- dp[[l * stride + L + 1L]]
+    }
+    res
+  }
+
+  out <- solve_given_starter(TRUE) * p_bull_1 + solve_given_starter(FALSE) * (1.0 - p_bull_1)
+  colnames(out) <- c(paste0(L, "-", 0L:(L - 1L)), paste0(0L:(L - 1L), "-", L))
+  out
+}
+
+#' Exact leg-play scoreline probabilities integrated over form & epistemic variance
+#'
+#' Integrates [prob_leg_scorelines_exact()] over a Normal(`0`, `match_form_sd^2`)
+#' match-day form and epistemic rating differential on the leg-logit scale using
+#' K-point Gauss-Hermite quadrature (Golub-Welsch). Uses an epistemic-aware
+#' default `match_form_sd = 0.15` (calibrated strictly on pre-holdout TV/Euro
+#' leg-play scorelines to avoid blowout over-dispersion when epistemic
+#' uncertainty is added in quadrature) and supports an explicit `p_bull_1`
+#' override when the pre-match bull-off winner is known.
+#'
+#' @param eta_skill Expected leg-logit skill edge for Player 1 (scalar).
+#' @param b0 Base leg-hold log-odds intercept (default `DARTS_DEFAULTS$base_hold_logit`).
+#' @param match_form_sd Total SD (match-day form + epistemic uncertainty) on the
+#'   leg-logit scale (default `0.15`; `0` returns un-integrated exact DP scorelines).
+#' @param first_to_legs Legs required to win the match (default `6L`).
+#' @param bull_slope Log-odds slope for bull-off advantage per unit leg-logit edge
+#'   (default `0.22`, clamped to `[0.40, 0.60]`). Ignored when `p_bull_1` is supplied.
+#' @param p_bull_1 Optional known pre-match bull-off probability for Player 1 in
+#'   `[0, 1]` (e.g., `1.0` when Player 1 throws first in Leg 1, `0.0` when
+#'   Player 2 throws first). When `NULL` (default), uses `plogis(bull_slope * e)`
+#'   clamped to `[0.40, 0.60]`.
+#' @param gh_k Integer number of Gauss-Hermite quadrature nodes (default `11L`).
+#' @return Named numeric vector of length `2 * first_to_legs` summing to `1.0`.
+#' @export
+prob_leg_scorelines_integrated <- function(eta_skill,
+                                           b0 = DARTS_DEFAULTS$base_hold_logit,
+                                           match_form_sd = 0.15,
+                                           first_to_legs = 6L,
+                                           bull_slope = 0.22,
+                                           p_bull_1 = NULL,
+                                           gh_k = 11L) {
+  msd <- if (is.null(match_form_sd) || is.na(match_form_sd) || match_form_sd <= 0) 0 else as.numeric(match_form_sd)
+  if (msd == 0) {
+    gh_z <- 0.0
+    gh_w <- 1.0
+  } else {
+    K <- max(3L, as.integer(gh_k))
+    J <- matrix(0.0, nrow = K, ncol = K)
+    off <- sqrt(seq_len(K - 1L))
+    J[cbind(seq_len(K - 1L), seq_len(K - 1L) + 1L)] <- off
+    J[cbind(seq_len(K - 1L) + 1L, seq_len(K - 1L))] <- off
+    eg <- eigen(J, symmetric = TRUE)
+    gh_z <- eg$values
+    gh_w <- eg$vectors[1L, ]^2
+    gh_w <- gh_w / sum(gh_w)
+  }
+
+  e_nodes <- as.numeric(eta_skill)[1L] + msd * gh_z
+  ph1 <- stats::plogis(b0 + e_nodes)
+  ph2 <- stats::plogis(b0 - e_nodes)
+  pb1 <- if (!is.null(p_bull_1) && is.finite(as.numeric(p_bull_1)[1L])) {
+    rep_len(min(1.0, max(0.0, as.numeric(p_bull_1)[1L])), length(e_nodes))
+  } else {
+    pmin(0.60, pmax(0.40, stats::plogis(bull_slope * e_nodes)))
+  }
+
+  mat <- prob_leg_scorelines_exact(
+    p_hold_1 = ph1,
+    p_hold_2 = ph2,
+    first_to_legs = as.integer(first_to_legs),
+    p_bull_1 = pb1
   )
   out <- as.numeric(crossprod(gh_w, mat))
   out <- out / sum(out)
