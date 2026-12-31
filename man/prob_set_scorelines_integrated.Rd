@@ -13,6 +13,7 @@ prob_set_scorelines_integrated(
   tiebreak_deciding_set = TRUE,
   sudden_death_at = 5L,
   bull_slope = 0.22,
+  p_bull_1 = NULL,
   gh_k = 11L
 )
 }
@@ -33,7 +34,13 @@ leg-logit scale (\code{0} returns un-integrated exact DP scorelines).}
 \item{sudden_death_at}{Integer tied leg score triggering sudden death (default \code{5L}).}
 
 \item{bull_slope}{Log-odds slope for bull-off advantage per unit leg-logit edge
-(default \code{0.22}, clamped to \verb{[0.40, 0.60]}).}
+(default \code{0.22}, clamped to \verb{[0.40, 0.60]}). Ignored when \code{p_bull_1} is
+supplied.}
+
+\item{p_bull_1}{Optional known pre-match bull-off probability for Player 1 in
+\verb{[0, 1]} (e.g., \code{1.0} when Player 1 throws first in Set 1, \code{0.0} when
+Player 2 throws first). When \code{NULL} (default), uses \code{plogis(bull_slope * e)}
+clamped to \verb{[0.40, 0.60]}.}
 
 \item{gh_k}{Integer number of Gauss-Hermite quadrature nodes (default \code{11L}).}
 }
