@@ -1,4 +1,4 @@
-# darts
+# darts <img src="man/figures/logo.png" align="right" height="139" alt="oche hex logo" />
 
 R package for professional PDC darts analytics, visit-by-visit play-by-play physics (**1.37M visits** across **15,022 PBP matches** and **93,394 deduplicated unified matches**), multi-dimensional **Model v6** player ratings, exact dynamic programming and Monte Carlo match/tournament simulation, and automated Cloudflare R2 publishing for **[In The Game (ITG)](https://inthegame.blog/)**.
 
