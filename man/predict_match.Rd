@@ -17,7 +17,11 @@ predict_match(
   default_bt = -0.35,
   default_sd = 4.5,
   completed_results = NULL,
-  stage_split_beta = NULL
+  stage_split_beta = NULL,
+  is_stage = TRUE,
+  tier = NULL,
+  current_date = NULL,
+  current_round = NULL
 )
 }
 \arguments{
@@ -35,20 +39,36 @@ predict_match(
 
 \item{model}{\code{"darts_leg_model"} from \code{\link[=fit_leg_model]{fit_leg_model()}}.}
 
-\item{default_avg}{Fallback \code{avg_skill} if a player is unseen (default \code{84.5}).}
+\item{default_avg}{Fallback \code{avg_skill} if a player is unseen (default \code{83.0}).}
 
-\item{default_bt}{Fallback \code{bt_theta} if a player is unseen (default \code{-0.25}).}
+\item{default_bt}{Fallback \code{bt_theta} if a player is unseen (default \code{-0.35}).}
 
 \item{default_sd}{Fallback \code{rating_sd} if a player is unseen (default \code{4.5}).}
 
 \item{completed_results}{Optional data frame of earlier completed matches from
-the same tournament (e.g. Friday/Saturday European Tour matches) passed to
-\code{\link[=apply_live_tournament_momentum]{apply_live_tournament_momentum()}} before pricing.}
+the same tournament (e.g. Friday/Saturday European Tour matches or earlier
+same-day Sunday rounds) passed to \code{\link[=apply_live_tournament_momentum]{apply_live_tournament_momentum()}} before
+pricing.}
 
 \item{stage_split_beta}{Optional match-logit offset slope applied to
-\code{stage_split_eb} differential via \code{\link[=adjust_darts_stage_split]{adjust_darts_stage_split()}}. Defaults to
-\code{NULL} (uses \code{model$stage_split_beta \%||\% 0.0} so existing \code{b_stage > 0}
-artifacts are not double-counted).}
+\code{stage_split_eb} differential via \code{\link[=adjust_darts_stage_split]{adjust_darts_stage_split()}} ONLY when
+\code{is_stage} is \code{TRUE} (strictly zero on floor/Players Championship).
+Defaults to \code{NULL} (uses \code{model$stage_split_beta \%||\% 0.0}).}
+
+\item{is_stage}{Logical; if \code{TRUE} (default for live TV/Euro stage markets),
+applies tier-conditioned \code{stage_split_eb} adjustment; if \code{FALSE} (floor /
+Players Championship), skips \code{stage_split_eb} cleanly. Overridden when
+\code{tier} is explicitly supplied.}
+
+\item{tier}{Optional tour tier string (e.g. \code{"major_tv"}, \code{"euro_tour"},
+\code{"players_championship"}). When supplied, sets stage conditioning to \code{TRUE}
+for TV/Euro/World Series tiers and \code{FALSE} for floor tiers.}
+
+\item{current_date}{Optional target match \code{Date} forwarded to
+\code{\link[=apply_live_tournament_momentum]{apply_live_tournament_momentum()}} for strictly causal same-day filtering.}
+
+\item{current_round}{Optional target match round label or integer rank
+forwarded to \code{\link[=apply_live_tournament_momentum]{apply_live_tournament_momentum()}}.}
 }
 \value{
 A 1-row tibble with ratings, hold probabilities, \code{p_win_1}, \code{p_win_2},

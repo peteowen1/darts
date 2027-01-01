@@ -17,7 +17,10 @@ enrich_r1_props_total_180s(
   player_180s_features = NULL,
   visits = NULL,
   is_stage = 1L,
-  completed_results = NULL
+  completed_results = NULL,
+  current_date = NULL,
+  current_round = NULL,
+  all_matches = NULL
 )
 }
 \arguments{
@@ -53,6 +56,15 @@ enrich_r1_props_total_180s(
 current tournament passed to \code{\link[=apply_live_tournament_momentum]{apply_live_tournament_momentum()}} before
 pricing (ensures live WC/Major R2+ 180s props include within-tournament
 3DA momentum).}
+
+\item{current_date}{Optional target match \code{Date} forwarded to
+\code{\link[=apply_live_tournament_momentum]{apply_live_tournament_momentum()}}.}
+
+\item{current_round}{Optional target match round label or integer rank
+forwarded to \code{\link[=apply_live_tournament_momentum]{apply_live_tournament_momentum()}}.}
+
+\item{all_matches}{Optional full match table forwarded to
+\code{\link[=compute_player_180s_features]{compute_player_180s_features()}} for opp+DIDO+PC scale-matched \code{pbp_avg_h3}.}
 }
 \value{
 Updated \code{r1_props} tibble with Wave 2 H3 Total 180s & Most 180s columns.

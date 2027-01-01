@@ -8,7 +8,7 @@ adjust_darts_stage_split(
   p_win_1,
   stage_split_1 = 0,
   stage_split_2 = 0,
-  stage_split_beta = 0.0779,
+  stage_split_beta = 0.1022,
   cap = 0.8
 )
 }
@@ -19,7 +19,7 @@ adjust_darts_stage_split(
 \code{\link[=compute_stage_split_eb]{compute_stage_split_eb()}} or \code{\link[=estimate_player_ratings]{estimate_player_ratings()}} (default \code{0.0}).}
 
 \item{stage_split_beta}{Match-logit slope on \code{(stage_split_1 - stage_split_2)}
-(default \code{0.0779}, Tune \verb{< 2025-07-01} Ridge(25) calibration).}
+(default \code{0.1022}, Wave 4 \code{D3} Tune \verb{< 2025-07-01} zero-Betfair calibration).}
 
 \item{cap}{Symmetric log-odds shift cap (default \code{0.80}).}
 }

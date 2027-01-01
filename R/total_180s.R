@@ -75,7 +75,9 @@ MODEL_180S_H3_DEFAULTS <- structure(
     k_disp_sets = 30.0,
     k_disp_3way_stage = 20.0,
     stage_shared_sigma = 0.20,
-    beta_3da_transport = 0.02,
+    beta_3da_transport = 0.06,
+    stage_split_180_weight = 0.60,
+    live_mom_180_weight = 0.25,
     sd_form_mult = 0.0,
     r_tot_mult = 2.50,
     r_tot_mult_stage = 1.00,
@@ -595,16 +597,16 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
   }
   ft_i <- as.integer(ft_v)
   is_s <- as.logical(is_sets_v)
-  ftl <- max(2L, as.integer(first_to_legs))
+  ftl_v <- pmax(2L, rep_len(as.integer(first_to_legs), n))
 
   if (n == 1L && !isTRUE(round_ph)) {
-    ld <- dp_match_legs_dist(ph1_c[1L], ph2_c[1L], first_to = ft_i[1L], is_sets = is_s[1L], first_to_legs = ftl)
+    ld <- dp_match_legs_dist(ph1_c[1L], ph2_c[1L], first_to = ft_i[1L], is_sets = is_s[1L], first_to_legs = ftl_v[1L])
     pr <- ld$prob / sum(ld$prob)
     m <- sum(ld$legs * pr)
     return(list(mu = m, var = sum(((ld$legs - m)^2) * pr)))
   }
 
-  keys <- paste(ft_i, as.integer(is_s), ftl, ph1_c, ph2_c, sep = "_")
+  keys <- paste(ft_i, as.integer(is_s), ftl_v, ph1_c, ph2_c, sep = "_")
   ukeys <- unique(keys)
   u_mu <- numeric(length(ukeys))
   u_va <- numeric(length(ukeys))
@@ -618,7 +620,7 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
       u_va[j] <- hit[2L]
     } else {
       i <- first_idx[j]
-      ld <- dp_match_legs_dist(ph1_c[i], ph2_c[i], first_to = ft_i[i], is_sets = is_s[i], first_to_legs = ftl)
+      ld <- dp_match_legs_dist(ph1_c[i], ph2_c[i], first_to = ft_i[i], is_sets = is_s[i], first_to_legs = ftl_v[i])
       pr <- ld$prob / sum(ld$prob)
       m <- sum(ld$legs * pr)
       v <- sum(((ld$legs - m)^2) * pr)
@@ -786,10 +788,10 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
   }
   ft_i <- as.integer(ft_v)
   is_s <- as.logical(is_sets_v)
-  ftl <- max(2L, as.integer(first_to_legs))
+  ftl_v <- pmax(2L, rep_len(as.integer(first_to_legs), n))
 
   if (n == 1L && !isTRUE(round_ph)) {
-    ld <- dp_match_legs_dist(ph1_c[1L], ph2_c[1L], first_to = ft_i[1L], is_sets = is_s[1L], first_to_legs = ftl)
+    ld <- dp_match_legs_dist(ph1_c[1L], ph2_c[1L], first_to = ft_i[1L], is_sets = is_s[1L], first_to_legs = ftl_v[1L])
     pr <- ld$prob / sum(ld$prob)
     m <- sum(ld$legs * pr)
     v <- sum(((ld$legs - m)^2) * pr)
@@ -799,7 +801,7 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
     return(list(mu = m, var = v, m_idx = 1L, u_dist = list(list(legs = ld$legs[nz], prob = p_nz))))
   }
 
-  keys <- paste(ft_i, as.integer(is_s), ftl, ph1_c, ph2_c, sep = "_")
+  keys <- paste(ft_i, as.integer(is_s), ftl_v, ph1_c, ph2_c, sep = "_")
   ukeys <- unique(keys)
   u_mu <- numeric(length(ukeys))
   u_va <- numeric(length(ukeys))
@@ -815,7 +817,7 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
       u_dist[[j]] <- hit$dist
     } else {
       i <- first_idx[j]
-      ld <- dp_match_legs_dist(ph1_c[i], ph2_c[i], first_to = ft_i[i], is_sets = is_s[i], first_to_legs = ftl)
+      ld <- dp_match_legs_dist(ph1_c[i], ph2_c[i], first_to = ft_i[i], is_sets = is_s[i], first_to_legs = ftl_v[i])
       pr <- ld$prob / sum(ld$prob)
       m <- sum(ld$legs * pr)
       v <- sum(((ld$legs - m)^2) * pr)
@@ -1057,6 +1059,14 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
                           need_3way = TRUE) {
   n <- nrow(df)
   is_sets_v <- as.logical(df$is_sets)
+  ftl_v <- if ("first_to_legs" %in% names(df)) {
+    v <- suppressWarnings(as.integer(df$first_to_legs))
+    fb_ftl <- max(2L, as.integer(first_to_legs[1L]))
+    v[is.na(v) | v < 2L] <- fb_ftl
+    v
+  } else {
+    pmax(2L, rep_len(as.integer(first_to_legs), n))
+  }
   is_stg_v <- if ("is_stage" %in% names(df)) as.integer(df$is_stage) == 1L else rep(FALSE, n)
   is_dido <- if (!is.null(double_in_v)) rep_len(as.logical(double_in_v), n) else rep(FALSE, n)
   dido_m_v <- if (isTRUE(dido_sv_physics) && all(c("p1_avg_skill", "p2_avg_skill") %in% names(df))) {
@@ -1117,7 +1127,7 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
       lm_g <- .h3_dp_leg_dists_vec(
         stats::plogis(b0 + eta_g), stats::plogis(b0 - eta_g),
         df$first_to, is_sets_v,
-        first_to_legs = first_to_legs, round_ph = round_ph, cache_env = cache_env
+        first_to_legs = ftl_v, round_ph = round_ph, cache_env = cache_env
       )
     }
     rf1 <- r1 * stage_m * exp(0.55 * sd_form * z)
@@ -1249,11 +1259,12 @@ build_180s_h3_training_data <- function(all_matches,
     p1_score = as.integer(p1_score), p2_score = as.integer(p2_score)
   )], by = "match_id")
   dt <- merge(pairs, am_meta, by = "match_id")
-  dt[, is_masters_sets := (tournament == "the-masters" & year >= 2025L) |
-       grepl("^pdcmastersprelim|^pdcworldmasters", tournament)]
+  dt[, is_masters_sets := ((tournament == "the-masters" | grepl("world[-_ ]?masters", tolower(tournament))) & year >= 2025L) |
+       grepl("^pdcmastersprelim|^pdcworldmasters", tolower(tournament))]
   dt[, is_sets := is_sets | is_masters_sets]
   dt[, first_to_legs := data.table::fifelse(is_masters_sets, 2L, 3L)]
   dt[, is_masters_sets := NULL]
+  dt[, round_ord := .darts_round_ord(round)]
   dt[, first_to := data.table::fifelse(
     tournament == "world-matchplay" & round == "Last 32", 10L,
     data.table::fifelse(
@@ -1279,12 +1290,60 @@ build_180s_h3_training_data <- function(all_matches,
   dt <- dt[first_to >= 3L & actual_legs >= 3L]
   data.table::setorder(dt, match_date, match_id)
 
-  # Causal 3DA features (< match_date)
+  # Causal opp-, DIDO-, and tier-adjusted 3DA + stage_split_eb (< match_date)
+  dido_slugs <- DARTS_DEFAULTS$dido_tournaments
+  dido_off   <- DARTS_DEFAULTS$dido_avg_offset
+  am_tourn <- if ("tournament" %in% names(all_m)) as.character(all_m$tournament) else rep("", nrow(all_m))
+  am_year  <- if ("year" %in% names(all_m)) as.integer(all_m$year) else as.integer(format(all_m$match_date, "%Y"))
+  am_tier  <- if ("tier" %in% names(all_m)) as.character(all_m$tier) else rep("other", nrow(all_m))
+  am_rord  <- if ("round" %in% names(all_m)) .darts_round_ord(all_m$round) else rep(0L, nrow(all_m))
+  am_dido  <- ifelse(am_tourn %in% dido_slugs, dido_off, 0.0)
+  a1_raw   <- suppressWarnings(as.numeric(all_m$p1_avg))
+  a2_raw   <- suppressWarnings(as.numeric(all_m$p2_avg))
+  a1_dido  <- ifelse(is.finite(a1_raw) & a1_raw > 40 & a1_raw < 135, a1_raw + am_dido, NA_real_)
+  a2_dido  <- ifelse(is.finite(a2_raw) & a2_raw > 40 & a2_raw < 135, a2_raw + am_dido, NA_real_)
+  pc_off   <- ifelse(am_tier == "players_championship", 0.50, 0.0)
+
   am_long <- data.table::rbindlist(list(
-    all_m[is.finite(p1_avg) & p1_avg > 40 & p1_avg < 135, .(match_date, player_key = p1_key, avg = as.numeric(p1_avg))],
-    all_m[is.finite(p2_avg) & p2_avg > 40 & p2_avg < 135, .(match_date, player_key = p2_key, avg = as.numeric(p2_avg))]
+    data.table::data.table(
+      match_id = as.character(all_m$match_id),
+      match_date = all_m$match_date,
+      tournament = am_tourn,
+      year = am_year,
+      tier = am_tier,
+      round_ord = am_rord,
+      player_key = as.character(all_m$p1_key),
+      avg_raw = a1_raw,
+      avg_clean = a1_dido - 0.155 * (data.table::fcoalesce(a2_dido, 88.0) - 90.0) - pc_off
+    )[is.finite(avg_clean)],
+    data.table::data.table(
+      match_id = as.character(all_m$match_id),
+      match_date = all_m$match_date,
+      tournament = am_tourn,
+      year = am_year,
+      tier = am_tier,
+      round_ord = am_rord,
+      player_key = as.character(all_m$p2_key),
+      avg_raw = a2_raw,
+      avg_clean = a2_dido - 0.155 * (data.table::fcoalesce(a1_dido, 88.0) - 90.0) - pc_off
+    )[is.finite(avg_clean)]
   ))
-  am_daily <- am_long[, .(n_m = .N, sum_a = sum(avg), sum_a2 = sum(avg^2)), by = .(player_key, match_date)]
+  am_long[, `:=`(
+    is_stage_m = as.integer(tier %in% c("major_tv", "euro_tour")),
+    is_pro_m   = as.integer(tier %in% c("major_tv", "euro_tour", "players_championship"))
+  )]
+
+  am_daily <- am_long[, .(
+    n_m = .N,
+    n_pro = sum(is_pro_m),
+    sum_ac = sum(avg_clean),
+    sum_a = sum(avg_raw),
+    sum_a2 = sum(avg_raw^2),
+    n_stg = sum(is_stage_m),
+    sum_ac_stg = sum(avg_clean * is_stage_m),
+    n_flr = sum(1L - is_stage_m),
+    sum_ac_flr = sum(avg_clean * (1L - is_stage_m))
+  ), by = .(player_key, match_date)]
   data.table::setorder(am_daily, player_key, match_date)
 
   need_pd <- unique(data.table::rbindlist(list(
@@ -1303,7 +1362,8 @@ build_180s_h3_training_data <- function(all_matches,
     if (is.null(h) || nrow(h) == 0L) {
       return(data.table::data.table(
         player_key = pk, match_date = ds,
-        avg_fast = 83.0, avg_slow = 83.0, avg_skill = 83.0, vol_sd = 5.8
+        avg_fast = 83.0, avg_slow = 83.0, avg_clean = 83.0,
+        stage_split_eb = 0.0, vol_sd = 5.8
       ))
     }
     hd <- as.numeric(h$match_date)
@@ -1311,8 +1371,11 @@ build_180s_h3_training_data <- function(all_matches,
     td <- as.numeric(ds)
     f_num <- 0.0; f_den <- 0.0; s_num <- 0.0; s_den <- 0.0
     v_sum <- 0.0; v_sq <- 0.0; v_den <- 0.0
-    n_tot <- 0.0; last_d <- hd[1L]
-    out_af <- numeric(nd); out_as <- numeric(nd); out_sk <- numeric(nd); out_vs <- numeric(nd)
+    ss60_sn <- 0.0; ss60_sd <- 0.0; ss300_sn <- 0.0; ss300_sd <- 0.0
+    ss60_fn <- 0.0; ss60_fd <- 0.0; ss300_fn <- 0.0; ss300_fd <- 0.0
+    n_tot <- 0.0; n_pro_cum <- 0L; last_d <- hd[1L]
+    out_af <- numeric(nd); out_as <- numeric(nd); out_ac <- numeric(nd)
+    out_ss <- numeric(nd); out_vs <- numeric(nd)
     j <- 1L
     for (i in seq_len(nd)) {
       d_cur <- td[i]
@@ -1320,24 +1383,49 @@ build_180s_h3_training_data <- function(all_matches,
         if (n_tot > 0) {
           gap <- hd[j] - last_d
           df_w <- 0.5^(gap / 40.0); ds_w <- 0.5^(gap / 200.0); dv_w <- 0.5^(gap / 365.0)
+          d60_w <- 0.5^(gap / 60.0); d300_w <- 0.5^(gap / 300.0)
           f_num <- f_num * df_w; f_den <- f_den * df_w
           s_num <- s_num * ds_w; s_den <- s_den * ds_w
           v_sum <- v_sum * dv_w; v_sq <- v_sq * dv_w; v_den <- v_den * dv_w
+          ss60_sn <- ss60_sn * d60_w; ss60_sd <- ss60_sd * d60_w
+          ss300_sn <- ss300_sn * d300_w; ss300_sd <- ss300_sd * d300_w
+          ss60_fn <- ss60_fn * d60_w; ss60_fd <- ss60_fd * d60_w
+          ss300_fn <- ss300_fn * d300_w; ss300_fd <- ss300_fd * d300_w
         }
-        f_num <- f_num + h$sum_a[j]; f_den <- f_den + h$n_m[j]
-        s_num <- s_num + h$sum_a[j]; s_den <- s_den + h$n_m[j]
+        f_num <- f_num + h$sum_ac[j]; f_den <- f_den + h$n_m[j]
+        s_num <- s_num + h$sum_ac[j]; s_den <- s_den + h$n_m[j]
         v_sum <- v_sum + h$sum_a[j]; v_sq <- v_sq + h$sum_a2[j]; v_den <- v_den + h$n_m[j]
-        n_tot <- n_tot + h$n_m[j]; last_d <- hd[j]
+        ss60_sn <- ss60_sn + h$sum_ac_stg[j]; ss60_sd <- ss60_sd + h$n_stg[j]
+        ss300_sn <- ss300_sn + h$sum_ac_stg[j]; ss300_sd <- ss300_sd + h$n_stg[j]
+        ss60_fn <- ss60_fn + h$sum_ac_flr[j]; ss60_fd <- ss60_fd + h$n_flr[j]
+        ss300_fn <- ss300_fn + h$sum_ac_flr[j]; ss300_fd <- ss300_fd + h$n_flr[j]
+        n_tot <- n_tot + h$n_m[j]
+        n_pro_cum <- n_pro_cum + h$n_pro[j]
+        last_d <- hd[j]
         j <- j + 1L
       }
       if (n_tot > 0) {
         gap_t <- d_cur - last_d
         df_w <- 0.5^(gap_t / 40.0); ds_w <- 0.5^(gap_t / 200.0); dv_w <- 0.5^(gap_t / 365.0)
-        af <- (f_num * df_w + 4.0 * 83.0) / (f_den * df_w + 4.0)
-        as_ <- (s_num * ds_w + 6.0 * 83.0) / (s_den * ds_w + 6.0)
+        d60_w <- 0.5^(gap_t / 60.0); d300_w <- 0.5^(gap_t / 300.0)
+        tp <- if (n_pro_cum >= 10L) 88.0 else 81.0
+        af <- (f_num * df_w + 4.0 * tp) / (f_den * df_w + 4.0)
+        as_ <- (s_num * ds_w + 6.0 * tp) / (s_den * ds_w + 6.0)
         out_af[i] <- af
         out_as[i] <- as_
-        out_sk[i] <- 0.35 * af + 0.65 * as_
+        out_ac[i] <- 0.35 * af + 0.65 * as_
+
+        ws_s <- 0.5 * ss60_sd * d60_w + 0.5 * ss300_sd * d300_w
+        ws_f <- 0.5 * ss60_fd * d60_w + 0.5 * ss300_fd * d300_w
+        if (ws_s >= 2.0 && ws_f >= 2.0) {
+          mu_s <- (0.5 * ss60_sn * d60_w + 0.5 * ss300_sn * d300_w) / ws_s
+          mu_f <- (0.5 * ss60_fn * d60_w + 0.5 * ss300_fn * d300_w) / ws_f
+          wh <- (ws_s * ws_f) / (ws_s + ws_f)
+          out_ss[i] <- max(-4.0, min(4.0, (wh / (wh + 15.0)) * (mu_s - mu_f)))
+        } else {
+          out_ss[i] <- 0.0
+        }
+
         vd <- v_den * dv_w
         if (vd >= 2.0) {
           mu_v <- (v_sum * dv_w) / vd
@@ -1349,18 +1437,48 @@ build_180s_h3_training_data <- function(all_matches,
       } else {
         out_af[i] <- 83.0
         out_as[i] <- 83.0
-        out_sk[i] <- 83.0
+        out_ac[i] <- 83.0
+        out_ss[i] <- 0.0
         out_vs[i] <- 5.8
       }
     }
     data.table::data.table(
       player_key = pk, match_date = ds,
-      avg_fast = out_af, avg_slow = out_as, avg_skill = out_sk, vol_sd = out_vs
+      avg_fast = out_af, avg_slow = out_as, avg_clean = out_ac,
+      stage_split_eb = out_ss, vol_sd = out_vs
     )
   })
   rat_dt <- data.table::rbindlist(rat_rows)
 
-  # Causal PBP 180s / T19 / scoring features (< match_date)
+  # Causal PBP 180s / T19 / scoring features + scale-matched pbp_3da_clean (< match_date)
+  am_opp <- data.table::rbindlist(list(
+    data.table::data.table(
+      match_id = as.character(all_m$match_id),
+      player_key = as.character(all_m$p1_key),
+      own_avg_m = a1_raw,
+      opp_avg_m = a2_dido,
+      tier_m = am_tier,
+      tourn_m = am_tourn
+    ),
+    data.table::data.table(
+      match_id = as.character(all_m$match_id),
+      player_key = as.character(all_m$p2_key),
+      own_avg_m = a2_raw,
+      opp_avg_m = a1_dido,
+      tier_m = am_tier,
+      tourn_m = am_tourn
+    )
+  ))
+  am_opp <- unique(am_opp, by = c("match_id", "player_key"))
+  pbp_dt <- merge(pbp_dt, am_opp, by = c("match_id", "player_key"), all.x = TRUE, sort = FALSE)
+  pbp_3da_raw <- if ("pbp_3da" %in% names(pbp_dt)) suppressWarnings(as.numeric(pbp_dt$pbp_3da)) else rep(NA_real_, nrow(pbp_dt))
+  pbp_3da_use <- ifelse(is.finite(pbp_3da_raw) & pbp_3da_raw > 40 & pbp_3da_raw < 135, pbp_3da_raw,
+                        ifelse(is.finite(pbp_dt$own_avg_m) & pbp_dt$own_avg_m > 40 & pbp_dt$own_avg_m < 135, pbp_dt$own_avg_m, NA_real_))
+  pbp_dt[, pbp_3da_clean := pbp_3da_use +
+           data.table::fifelse(tourn_m %in% dido_slugs, dido_off, 0.0) -
+           0.155 * (data.table::fcoalesce(opp_avg_m, 88.0) - 90.0) -
+           data.table::fifelse(tier_m == "players_championship", 0.50, 0.0)]
+
   pbp_daily <- pbp_dt[, .(
     legs     = sum(legs_played),
     n180     = sum(n_180),
@@ -1379,12 +1497,14 @@ build_180s_h3_training_data <- function(all_matches,
     sum_cva  = sum(data.table::fifelse(is.finite(cva), cva, 0.0)),
     den_cva  = sum(data.table::fifelse(is.finite(co_attempts), co_attempts, 0.0)),
     sum_dw   = sum(data.table::fifelse(is.finite(avg_darts_won) & is.finite(legs_won), avg_darts_won * legs_won, 0.0)),
-    den_dw   = sum(data.table::fifelse(is.finite(avg_darts_won) & is.finite(legs_won), legs_won, 0.0))
+    den_dw   = sum(data.table::fifelse(is.finite(avg_darts_won) & is.finite(legs_won), legs_won, 0.0)),
+    sum_p3   = sum(data.table::fifelse(is.finite(pbp_3da_clean), pbp_3da_clean * legs_played, 0.0)),
+    den_p3   = sum(data.table::fifelse(is.finite(pbp_3da_clean), legs_played, 0.0))
   ), by = .(player_key, match_date)]
   data.table::setorder(pbp_daily, player_key, match_date)
   pbp_split <- split(pbp_daily, by = "player_key", keep.by = FALSE)
 
-  hls <- c(60, 60, 120, 120, 240, 240, rep(365, 18L))
+  hls <- c(60, 60, 120, 120, 240, 240, rep(365, 18L), 120, 120, 365, 365)
   pbp_rows <- lapply(names(need_split), function(pk) {
     ds <- need_split[[pk]]
     nd <- length(ds)
@@ -1396,16 +1516,17 @@ build_180s_h3_training_data <- function(all_matches,
         wl_240 = 0, w180_240 = 0, wl_365 = 0, w180_365 = 0,
         wl_stg = 0, w180_stg = 0, wl_flr = 0, w180_flr = 0,
         wsv_365 = 0, w140_365 = 0, w17x_365 = 0, wt19_365 = 0,
-        f9_eb = 96.0, ssd_eb = 35.0, cva_eb = 0.0, dw_eb = 15.5
+        f9_eb = 96.0, ssd_eb = 35.0, cva_eb = 0.0, dw_eb = 15.5,
+        pbp_avg_h3 = NA_real_
       ))
     }
     hd <- as.numeric(h$match_date)
     nh <- nrow(h)
     td <- as.numeric(ds)
-    s <- rep(0.0, 24L)
+    s <- rep(0.0, 28L)
     last_d <- hd[1L]
     has_any <- FALSE
-    out <- matrix(0.0, nrow = nd, ncol = 20L)
+    out <- matrix(0.0, nrow = nd, ncol = 21L)
     j <- 1L
     for (i in seq_len(nd)) {
       d_cur <- td[i]
@@ -1417,7 +1538,8 @@ build_180s_h3_training_data <- function(all_matches,
           h$legs_stg[j], h$n180_stg[j], h$legs_flr[j], h$n180_flr[j],
           h$n_sv[j], h$n_140p[j], h$n_17x[j], h$n_t19[j],
           h$sum_f9[j], h$den_f9[j], h$sum_ssd[j], h$den_ssd[j],
-          h$sum_cva[j], h$den_cva[j], h$sum_dw[j], h$den_dw[j]
+          h$sum_cva[j], h$den_cva[j], h$sum_dw[j], h$den_dw[j],
+          h$sum_p3[j], h$den_p3[j], h$sum_p3[j], h$den_p3[j]
         )
         last_d <- hd[j]
         has_any <- TRUE
@@ -1430,11 +1552,14 @@ build_180s_h3_training_data <- function(all_matches,
         out[i, 18L] <- (cur[19L] + 30.0 * 35.0) / (cur[20L] + 30.0)
         out[i, 19L] <- cur[21L] / (cur[22L] + 40.0)
         out[i, 20L] <- (cur[23L] + 20.0 * 15.5) / (cur[24L] + 20.0)
+        p3_den <- 0.4 * cur[26L] + 0.6 * cur[28L]
+        out[i, 21L] <- if (p3_den > 0) (0.4 * cur[25L] + 0.6 * cur[27L]) / p3_den else NA_real_
       } else {
         out[i, 17L] <- 96.0
         out[i, 18L] <- 35.0
         out[i, 19L] <- 0.0
         out[i, 20L] <- 15.5
+        out[i, 21L] <- NA_real_
       }
     }
     res <- data.table::as.data.table(out)
@@ -1443,7 +1568,7 @@ build_180s_h3_training_data <- function(all_matches,
       "wl_240", "w180_240", "wl_365", "w180_365",
       "wl_stg", "w180_stg", "wl_flr", "w180_flr",
       "wsv_365", "w140_365", "w17x_365", "wt19_365",
-      "f9_eb", "ssd_eb", "cva_eb", "dw_eb"
+      "f9_eb", "ssd_eb", "cva_eb", "dw_eb", "pbp_avg_h3"
     ))
     res[, `:=`(player_key = pk, match_date = ds)]
     res
@@ -1459,7 +1584,44 @@ build_180s_h3_training_data <- function(all_matches,
 
   dt <- merge(dt, p1_dt, by = c("k1", "match_date"), all.x = TRUE, sort = FALSE)
   dt <- merge(dt, p2_dt, by = c("k2", "match_date"), all.x = TRUE, sort = FALSE)
+
+  # Strictly causal within-tournament prior-round momentum (< match_date OR same-day round_ord < r_i)
+  am_long[, ty := paste(tournament, year, sep = "|")]
+  el_map <- split(am_long[, .(ty, match_date, round_ord, player_key, avg_clean)], by = "ty", keep.by = FALSE)
+  n_dt <- nrow(dt)
+  p1_mom <- numeric(n_dt)
+  p2_mom <- numeric(n_dt)
+  if (n_dt > 0L) {
+    ty_v <- paste(dt$tournament, dt$year, sep = "|")
+    for (i in seq_len(n_dt)) {
+      h <- el_map[[ty_v[i]]]
+      if (is.null(h) || nrow(h) == 0L) next
+      d_i <- dt$match_date[i]
+      r_i <- dt$round_ord[i]
+      h_pri <- h[(match_date < d_i | (match_date == d_i & round_ord > 0L & r_i > 0L & round_ord < r_i)) &
+                   as.numeric(d_i - match_date) <= 21.0]
+      if (nrow(h_pri) == 0L) next
+      s1 <- h_pri[player_key == dt$k1[i]]
+      if (nrow(s1) > 0L) {
+        nm1 <- nrow(s1)
+        p1_mom[i] <- max(-8.0, min(8.0, (nm1 / (nm1 + 1.5)) * (mean(s1$avg_clean) - dt$p1_avg_clean[i])))
+      }
+      s2 <- h_pri[player_key == dt$k2[i]]
+      if (nrow(s2) > 0L) {
+        nm2 <- nrow(s2)
+        p2_mom[i] <- max(-8.0, min(8.0, (nm2 / (nm2 + 1.5)) * (mean(s2$avg_clean) - dt$p2_avg_clean[i])))
+      }
+    }
+  }
   dt[, `:=`(
+    p1_live_tourn_mom = p1_mom,
+    p2_live_tourn_mom = p2_mom,
+    p1_avg_skill = p1_avg_clean + 0.60 * as.numeric(is_stage) * p1_stage_split_eb + 0.25 * p1_mom,
+    p2_avg_skill = p2_avg_clean + 0.60 * as.numeric(is_stage) * p2_stage_split_eb + 0.25 * p2_mom
+  )]
+  dt[, `:=`(
+    p1_pbp_avg_h3 = data.table::fcoalesce(as.numeric(p1_pbp_avg_h3), as.numeric(p1_avg_clean)),
+    p2_pbp_avg_h3 = data.table::fcoalesce(as.numeric(p2_pbp_avg_h3), as.numeric(p2_avg_clean)),
     eta_skill = 0.088 * (p1_avg_skill - p2_avg_skill),
     vol_mult = sqrt(0.5 * (p1_vol_sd^2 + p2_vol_sd^2)) / 5.8
   )]
@@ -1500,6 +1662,13 @@ fit_180s_model_h3 <- function(train_df) {
   pr_b <- unname(cc[2L])
 
   dp_cache <- new.env(hash = TRUE, parent = emptyenv())
+  ftl_tr <- if ("first_to_legs" %in% names(tr_dt)) {
+    v <- suppressWarnings(as.integer(tr_dt$first_to_legs))
+    v[is.na(v) | v < 2L] <- 3L
+    v
+  } else {
+    rep(3L, nrow(tr_dt))
+  }
 
   # Step 1: Calibrate (b0, eta_scale) on actual_legs MSE
   best_lmse <- Inf
@@ -1511,6 +1680,7 @@ fit_180s_model_h3 <- function(train_df) {
         stats::plogis(b0 + es * tr_dt$eta_skill),
         stats::plogis(b0 - es * tr_dt$eta_skill),
         tr_dt$first_to, tr_dt$is_sets,
+        first_to_legs = ftl_tr,
         cache_env = dp_cache
       )
       mse <- mean((tr_dt$actual_legs - lm$mu)^2)
@@ -1612,6 +1782,7 @@ fit_180s_model_h3 <- function(train_df) {
     .h3_dp_leg_dists_vec(
       stats::plogis(best_b0 + eta_g), stats::plogis(best_b0 - eta_g),
       tr_dt$first_to, is_sets_v,
+      first_to_legs = ftl_tr,
       cache_env = dp_dist_cache
     )
   })
@@ -1705,7 +1876,9 @@ fit_180s_model_h3 <- function(train_df) {
       k_disp_sets = 30.0,
       k_disp_3way_stage = 20.0,
       stage_shared_sigma = 0.20,
-      beta_3da_transport = 0.02,
+      beta_3da_transport = 0.06,
+      stage_split_180_weight = 0.60,
+      live_mom_180_weight = 0.25,
       sd_form_mult = best_sfm,
       r_tot_mult = best_rtm,
       r_tot_mult_stage = 1.00,
@@ -1777,35 +1950,14 @@ predict_180s_h3_batch <- function(model = NULL,
   } else {
     rep(as.integer(first_to_legs), nrow(nx))
   }
-  u_ftl <- unique(ftl_vec)
   dp_cache <- new.env(hash = TRUE, parent = emptyenv())
   lm_list_te <- lapply(gh_z, function(z) {
     eta_g <- eta_v + fse_v * z
-    if (length(u_ftl) == 1L) {
-      .h3_dp_leg_dists_vec(
-        stats::plogis(mod$b0 + eta_g), stats::plogis(mod$b0 - eta_g),
-        nx$first_to, is_sets_v,
-        first_to_legs = u_ftl[1L], cache_env = dp_cache
-      )
-    } else {
-      n_x <- nrow(nx)
-      mu_out <- numeric(n_x); var_out <- numeric(n_x)
-      u_dist_all <- list(); m_idx_out <- integer(n_x)
-      for (fv in u_ftl) {
-        idx_f <- which(ftl_vec == fv)
-        sub_o <- .h3_dp_leg_dists_vec(
-          stats::plogis(mod$b0 + eta_g[idx_f]), stats::plogis(mod$b0 - eta_g[idx_f]),
-          nx$first_to[idx_f], is_sets_v[idx_f],
-          first_to_legs = fv, cache_env = dp_cache
-        )
-        off_u <- length(u_dist_all)
-        mu_out[idx_f] <- sub_o$mu
-        var_out[idx_f] <- sub_o$var
-        u_dist_all <- c(u_dist_all, sub_o$u_dist)
-        m_idx_out[idx_f] <- sub_o$m_idx + off_u
-      }
-      list(mu = mu_out, var = var_out, m_idx = m_idx_out, u_dist = u_dist_all)
-    }
+    .h3_dp_leg_dists_vec(
+      stats::plogis(mod$b0 + eta_g), stats::plogis(mod$b0 - eta_g),
+      nx$first_to, is_sets_v,
+      first_to_legs = ftl_vec, cache_env = dp_cache
+    )
   })
 
   if (!is.null(mod$m_post) && !is.null(mod$pm_stats)) {
@@ -1824,7 +1976,7 @@ predict_180s_h3_batch <- function(model = NULL,
       nv_visits = nv_use,
       vol_disp_alpha = vda_use,
       double_in_v = dido_v,
-      first_to_legs = u_ftl[1L],
+      first_to_legs = ftl_vec,
       lm_list = lm_list_te,
       kmax = kmax,
       need_3way = FALSE
@@ -1851,7 +2003,7 @@ predict_180s_h3_batch <- function(model = NULL,
     nv_visits = nv_use,
     vol_disp_alpha = vda_use,
     double_in_v = dido_v,
-    first_to_legs = u_ftl[1L],
+    first_to_legs = ftl_vec,
     lm_list = lm_list_te,
     kmax = kmax,
     need_3way = TRUE
@@ -1890,13 +2042,18 @@ predict_180s_h3_batch <- function(model = NULL,
 #'   `max(match_date) + 1`.
 #' @param model Optional `"darts_180s_h3_model"` object (defaults to
 #'   `MODEL_180S_H3_DEFAULTS`).
+#' @param all_matches Optional full match table with `match_id`, `p1_key`,
+#'   `p2_key`, `p1_avg`, `p2_avg`, `tier`, `tournament` used to place
+#'   `pbp_avg_h3` on the exact same opp+DIDO+PC-adjusted 3DA scale as
+#'   `avg_clean` (eliminating scale mismatch against zero-PBP qualifiers).
 #' @return A tibble with one row per `player_key` and zero NaN/Inf values.
 #' @export
 compute_player_180s_features <- function(match_pbp,
                                          ratings = NULL,
                                          visits = NULL,
                                          as_of_date = NULL,
-                                         model = NULL) {
+                                         model = NULL,
+                                         all_matches = NULL) {
   mod <- model %||% MODEL_180S_H3_DEFAULTS
   kw <- as.numeric(mod$kern_w)
   pl <- as.numeric(mod$prior_legs)
@@ -1966,7 +2123,47 @@ compute_player_180s_features <- function(match_pbp,
     co_att_v <- ensure_num("co_attempts")
     dw_v <- ensure_num("avg_darts_won")
     lw_v <- ensure_num("legs_won")
-    p3da_v <- ensure_num("pbp_3da")
+    dido_slugs <- DARTS_DEFAULTS$dido_tournaments
+    dido_off   <- DARTS_DEFAULTS$dido_avg_offset
+    if ("pbp_3da_clean" %in% names(pbp_sub)) {
+      p3da_v <- ensure_num("pbp_3da_clean")
+    } else {
+      p3da_raw <- ensure_num("pbp_3da")
+      opp_v <- ensure_num("opp_avg", NA_real_)
+      tier_v <- if ("tier" %in% names(pbp_sub)) as.character(pbp_sub$tier) else rep("", nrow(pbp_sub))
+      tourn_v <- if ("tournament" %in% names(pbp_sub)) as.character(pbp_sub$tournament) else rep("", nrow(pbp_sub))
+      if (!is.null(all_matches) && nrow(all_matches) > 0L && "match_id" %in% names(pbp_sub)) {
+        am_dt <- data.table::as.data.table(all_matches)
+        am_tr <- if ("tournament" %in% names(am_dt)) as.character(am_dt$tournament) else rep("", nrow(am_dt))
+        am_ti <- if ("tier" %in% names(am_dt)) as.character(am_dt$tier) else rep("", nrow(am_dt))
+        am_dd <- ifelse(am_tr %in% dido_slugs, dido_off, 0.0)
+        a1_m  <- suppressWarnings(as.numeric(am_dt$p1_avg))
+        a2_m  <- suppressWarnings(as.numeric(am_dt$p2_avg))
+        a1_md <- ifelse(is.finite(a1_m) & a1_m > 40 & a1_m < 135, a1_m + am_dd, NA_real_)
+        a2_md <- ifelse(is.finite(a2_m) & a2_m > 40 & a2_m < 135, a2_m + am_dd, NA_real_)
+        am_opp_f <- unique(data.table::rbindlist(list(
+          data.table::data.table(match_id = as.character(am_dt$match_id), player_key = as.character(am_dt$p1_key),
+                                 .opp_m = a2_md, .tier_m = am_ti, .tourn_m = am_tr),
+          data.table::data.table(match_id = as.character(am_dt$match_id), player_key = as.character(am_dt$p2_key),
+                                 .opp_m = a1_md, .tier_m = am_ti, .tourn_m = am_tr)
+        )), by = c("match_id", "player_key"))
+        pbp_key_m <- data.table::data.table(
+          match_id = as.character(pbp_sub$match_id),
+          player_key = as.character(pbp_sub$player_key)
+        )
+        m_hit <- merge(pbp_key_m, am_opp_f, by = c("match_id", "player_key"), all.x = TRUE, sort = FALSE)
+        opp_v <- ifelse(is.finite(m_hit$.opp_m), m_hit$.opp_m, opp_v)
+        tier_v <- ifelse(!is.na(m_hit$.tier_m) & nzchar(m_hit$.tier_m), m_hit$.tier_m, tier_v)
+        tourn_v <- ifelse(!is.na(m_hit$.tourn_m) & nzchar(m_hit$.tourn_m), m_hit$.tourn_m, tourn_v)
+      }
+      dido_v <- ifelse(tourn_v %in% dido_slugs, dido_off, 0.0)
+      opp_clean_v <- ifelse(is.finite(opp_v) & opp_v > 40 & opp_v < 135, opp_v, 90.0)
+      p3da_v <- ifelse(
+        is.finite(p3da_raw) & p3da_raw > 40 & p3da_raw < 135,
+        p3da_raw + dido_v - 0.155 * (opp_clean_v - 90.0) - ifelse(tier_v == "players_championship", 0.50, 0.0),
+        NA_real_
+      )
+    }
 
     agg_dt <- data.table::data.table(
       player_key = as.character(pbp_sub$player_key),
@@ -2194,7 +2391,9 @@ predict_180s_h3_matchup <- function(p1_feat,
     }
     list(
       avg_skill = avg_v,
-      pbp_avg_h3 = get_num(obj, "pbp_avg_h3", get_num(obj, "pbp_avg_w", avg_v)),
+      stage_split_eb = get_num(obj, "stage_split_eb", 0.0),
+      live_tourn_mom = get_num(obj, "live_tourn_mom", 0.0),
+      pbp_avg_h3 = get_num(obj, "pbp_avg_h3", get_num(obj, "pbp_avg_w", NA_real_)),
       avg_fast = af_v,
       avg_slow = as_v,
       vol_sd = vol_v,
@@ -2223,26 +2422,35 @@ predict_180s_h3_matchup <- function(p1_feat,
 
   s1 <- extract_side(p1_feat)
   s2 <- extract_side(p2_feat)
-  eta_use <- if (!is.null(eta_skill) && is.finite(as.numeric(eta_skill)[1L])) {
-    as.numeric(eta_skill)[1L]
-  } else {
-    0.088 * (s1$avg_skill - s2$avg_skill)
-  }
-  vol_mult <- sqrt(0.5 * (s1$vol_sd^2 + s2$vol_sd^2)) / 5.8
   is_s <- isTRUE(is_sets)
   is_d <- isTRUE(double_in)
   ft <- max(if (is_s) 2L else 1L, as.integer(first_to))
   ftl <- max(2L, as.integer(first_to_legs))
   is_stg <- as.integer(is_stage)
 
+  ss_w <- as.numeric(mod$stage_split_180_weight %||% 0.60)
+  mom_w <- as.numeric(mod$live_mom_180_weight %||% 0.25)
+  avg1_eff <- s1$avg_skill + (if (is_stg == 1L) ss_w * s1$stage_split_eb else 0.0) + mom_w * s1$live_tourn_mom
+  avg2_eff <- s2$avg_skill + (if (is_stg == 1L) ss_w * s2$stage_split_eb else 0.0) + mom_w * s2$live_tourn_mom
+  pbp_avg1_eff <- if (is.finite(s1$pbp_avg_h3)) s1$pbp_avg_h3 else avg1_eff
+  pbp_avg2_eff <- if (is.finite(s2$pbp_avg_h3)) s2$pbp_avg_h3 else avg2_eff
+
+  eta_use <- if (!is.null(eta_skill) && is.finite(as.numeric(eta_skill)[1L])) {
+    as.numeric(eta_skill)[1L]
+  } else {
+    0.088 * (avg1_eff - avg2_eff)
+  }
+  vol_mult <- sqrt(0.5 * (s1$vol_sd^2 + s2$vol_sd^2)) / 5.8
+
   row_df <- data.table::data.table(
     first_to = ft,
+    first_to_legs = ftl,
     is_sets = is_s,
     is_stage = is_stg,
     eta_skill = eta_use,
     vol_mult = vol_mult,
-    p1_avg_skill = s1$avg_skill, p2_avg_skill = s2$avg_skill,
-    p1_pbp_avg_h3 = s1$pbp_avg_h3, p2_pbp_avg_h3 = s2$pbp_avg_h3,
+    p1_avg_skill = avg1_eff, p2_avg_skill = avg2_eff,
+    p1_pbp_avg_h3 = pbp_avg1_eff, p2_pbp_avg_h3 = pbp_avg2_eff,
     p1_avg_fast = s1$avg_fast, p1_avg_slow = s1$avg_slow, p1_vol_sd = s1$vol_sd,
     p2_avg_fast = s2$avg_fast, p2_avg_slow = s2$avg_slow, p2_vol_sd = s2$vol_sd,
     p1_wl_60 = s1$wl_60, p1_w180_60 = s1$w180_60,
@@ -2683,7 +2891,9 @@ write_180s_model_json <- function(model = NULL, path) {
       k_disp_sets = as.numeric(mod$k_disp_sets %||% 30.0),
       k_disp_3way_stage = as.numeric(mod$k_disp_3way_stage %||% 20.0),
       stage_shared_sigma = as.numeric(mod$stage_shared_sigma %||% 0.20),
-      beta_3da_transport = as.numeric(mod$beta_3da_transport %||% 0.02),
+      beta_3da_transport = as.numeric(mod$beta_3da_transport %||% 0.06),
+      stage_split_180_weight = as.numeric(mod$stage_split_180_weight %||% 0.60),
+      live_mom_180_weight = as.numeric(mod$live_mom_180_weight %||% 0.25),
       sd_form_mult = as.numeric(mod$sd_form_mult),
       r_tot_mult = as.numeric(mod$r_tot_mult),
       r_tot_mult_stage = as.numeric(mod$r_tot_mult_stage %||% 1.00),
@@ -2764,6 +2974,12 @@ write_180s_model_json <- function(model = NULL, path) {
 #'   current tournament passed to [apply_live_tournament_momentum()] before
 #'   pricing (ensures live WC/Major R2+ 180s props include within-tournament
 #'   3DA momentum).
+#' @param current_date Optional target match `Date` forwarded to
+#'   [apply_live_tournament_momentum()].
+#' @param current_round Optional target match round label or integer rank
+#'   forwarded to [apply_live_tournament_momentum()].
+#' @param all_matches Optional full match table forwarded to
+#'   [compute_player_180s_features()] for opp+DIDO+PC scale-matched `pbp_avg_h3`.
 #' @return Updated `r1_props` tibble with Wave 2 H3 Total 180s & Most 180s columns.
 #' @export
 enrich_r1_props_total_180s <- function(r1_props,
@@ -2778,12 +2994,20 @@ enrich_r1_props_total_180s <- function(r1_props,
                                        player_180s_features = NULL,
                                        visits = NULL,
                                        is_stage = 1L,
-                                       completed_results = NULL) {
+                                       completed_results = NULL,
+                                       current_date = NULL,
+                                       current_round = NULL,
+                                       all_matches = NULL) {
   df <- tibble::as_tibble(r1_props)
   if (nrow(df) == 0L) return(df)
 
   if (!is.null(completed_results) && nrow(completed_results) > 0L) {
-    ratings <- apply_live_tournament_momentum(ratings, completed_results)
+    ratings <- apply_live_tournament_momentum(
+      ratings,
+      completed_results,
+      current_date = current_date,
+      current_round = current_round
+    )
   }
 
   mod <- model_180s %||% MODEL_180S_H3_DEFAULTS
@@ -2796,7 +3020,8 @@ enrich_r1_props_total_180s <- function(r1_props,
       ratings = ratings,
       visits = visits,
       as_of_date = as_of_date,
-      model = mod
+      model = mod,
+      all_matches = all_matches
     )
   }
 
@@ -2869,6 +3094,8 @@ enrich_r1_props_total_180s <- function(r1_props,
     out_l <- if (!is.null(f_row)) as.list(f_row[1L, , drop = FALSE]) else list()
     avg_fb <- get_col_val(r_row, "avg_skill", get_col_val(r_row, "itg_rating", 83.0))
     out_l$avg_skill <- avg_fb
+    out_l$stage_split_eb <- get_col_val(r_row, "stage_split_eb", 0.0)
+    out_l$live_tourn_mom <- 0.0
     out_l$avg_fast <- get_col_val(r_row, "avg_90d", avg_fb)
     out_l$avg_slow <- get_col_val(r_row, "avg_365d", avg_fb)
     out_l$vol_sd_3da <- get_col_val(r_row, "vol_sd_3da", 5.8)

@@ -204,14 +204,14 @@ y_bal <- ifelse(flp, 1L - y_m, y_m)
 cli_alert_success("2026 Holdout ALL matches v4 (n={nrow(test_m)}, 50/50 balanced): Acc={round(100*mean((p_bal>=0.5)==(y_bal==1L)), 1)}% | LogLoss={round(-mean(y_bal*log(pmax(1e-6,p_bal))+(1-y_bal)*log(pmax(1e-6,1-p_bal))), 4)} | Brier={round(mean((y_bal-p_bal)^2), 4)}")
 
 # Refit final production leg model on ALL 90k+ OOS legs + TV-stage calibration (ZERO Betfair peeking!)
-# darts#38 bakes 0.80 * stage_split_eb directly into avg_skill inside compute_player_ratings(),
-# so stage_split_beta must be 0.0 here to avoid double-counting stage split.
+# Wave 4 (D3): avg_skill is clean unpolluted floor/overall 3DA (no +0.80 * stage_split_eb baking),
+# so stage_split_beta = 0.1022 applies cleanly ONLY on TV/Euro stage matches via predict_match(is_stage = TRUE).
 leg_model_final <- fit_leg_model(
   oos_legs,
   match_form_sd = best_msd_legs,
   match_form_sd_sets = best_msd_sets,
   epistemic_scale = 0.85,
-  stage_split_beta = 0.0
+  stage_split_beta = 0.1022
 )
 # Apply TV-stage calibrated non-floor signals & TV-stage temperature scaling calibrated purely on OOS TV/ET matches
 leg_model_final$b_stage     <- 0.0
@@ -450,7 +450,8 @@ p180_feats <- compute_player_180s_features(
   match_pbp = match_pbp,
   ratings = ratings,
   as_of_date = as_of_now + 1L,
-  model = model_180s_h3
+  model = model_180s_h3,
+  all_matches = all_matches
 )
 
 r1_props <- bind_rows(lapply(seq_len(64L), function(m) {

@@ -16,8 +16,8 @@ Prioritized engineering and research roadmap following the 2026-12-10 independen
 ## P1: High-Signal Model & Benchmark Fixes
 
 3. **Close the European Tour Sunday Finals gap (`n = 163`, strict WF `dLL = +0.0156`, 95% CI `[+0.0023, +0.0294]`):**
-   - This is the only statistically significant model-vs-market deficit in the strict walk-forward audit (`162/163` markets are Sunday `L16 -> Final` matches where Betfair prices Fri/Sat form).
-   - Wire Friday/Saturday DartConnect European Tour results automatically into `predict_match(..., completed_results = ...)` in live betting/sheet scripts, and evaluate its forward lift on 2027 European Tour Sundays.
+   - **Wave 4 (`D-14`) shipped:** decoupled `stage_split_eb` from floor `avg_skill`, gated `stage_split_beta = 0.1022` strictly on `is_stage = TRUE` / TV-Euro `tier` in `predict_match()`, and added strictly causal same-day `round_ord < current_round_ord` filtering with opp+DIDO-adjusted `avg_clean` in `apply_live_tournament_momentum()` (cutting Holdout Euro Tour `dLL` by `-24.8 bps` and ALL Match Odds by `-24.2 bps`).
+   - Wire Friday/Saturday + Sunday earlier-round DartConnect European Tour results automatically into `predict_match(..., completed_results = ..., current_date = ..., current_round = ...)` in live betting/sheet scripts, and evaluate forward lift on 2027 European Tour Sundays.
 
 4. **Upgrade historical Betfair benchmark definition (`R/betfair_historic.R`):**
    - Add a sensitivity check comparing single-runner Last Traded Price (LTP) against last-N-minute volume-weighted mid and requiring both runners to trade within a short pre-off window.
@@ -29,8 +29,8 @@ Prioritized engineering and research roadmap following the 2026-12-10 independen
 ## P2: Props & Feature Research (Gate on Strict OOS LL First)
 
 6. **180s props (`MOST_180S`) model LL improvement before any staking:**
-   - Current 3-way LL (`0.955` vs Betfair `0.935`, `dLL = +0.0193`, `n = 763`) trails closing lines and `+6.4%` uncapped ROI (`[-11.7%, +26.5%]`, Cap <= `$8` `-0.7%`) is noise.
-   - Test opponent-pace / expected-legs interaction and tournament-specific TV stage 180 multipliers inside a strict walk-forward loop before re-evaluating staking.
+   - **Wave 4 (`D-14`) shipped:** clean opp+DIDO+PC `avg_clean` + stage-conditioned `+0.60 * stage_split_eb` + causal `+0.25 * live_tourn_mom`, scale-matched `pbp_avg_h3`, `beta_3da_transport = 0.06`, and per-match Masters `first_to_legs = 2L` wired into `.h3_eval_core()`, flipping locked 2025-26 Betfair 3-way `MOST_180S` (`n = 526`) from `+55.3 bps` trailing Close to `-21.8 bps` beating Close (`-74.0 bps` on Leg-Play `n = 402`, `-123.7 bps` improvement on Set-Play `n = 124`).
+   - Re-verify forward 2027 PDC `MOST_180S` CLV & 3-way LL on untouched 2027 markets before unlocking Set-Play `MOST_180S` Kelly sizing.
 
 7. **Double-specific accuracy matrix & visit tempo:**
    - Evaluate whether player-specific double-preference mismatch (`D20/D16/D8/D10/Bull`) from DartConnect visit logs adds strictly causal LL lift on Checkout / Highest-Checkout props.

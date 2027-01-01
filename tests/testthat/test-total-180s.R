@@ -251,7 +251,9 @@ test_that("predict_180s_h3_matchup satisfies exact symmetry, valid simplex, mono
   expect_equal(js$engine$k_disp_legs_stage, 20)
   expect_equal(js$engine$k_disp_3way_stage, 20)
   expect_equal(js$engine$stage_shared_sigma, 0.2)
-  expect_equal(js$engine$beta_3da_transport, 0.02)
+  expect_equal(js$engine$beta_3da_transport, 0.06)
+  expect_equal(js$engine$stage_split_180_weight, 0.6)
+  expect_equal(js$engine$live_mom_180_weight, 0.25)
   expect_equal(js$engine$sd_form_mult, 0)
   expect_equal(js$engine$r_tot_mult, 2.5)
   expect_equal(js$engine$r_tot_mult_stage, 1)
@@ -357,7 +359,7 @@ test_that("fit_180s_model_h3 and predict_180s_h3_batch match locked autoresearch
   expect_equal(mod$k_disp_legs_stage, 20.0)
   expect_equal(mod$k_disp_3way_stage, 20.0)
   expect_equal(mod$stage_shared_sigma, 0.20)
-  expect_equal(mod$beta_3da_transport, 0.02)
+  expect_equal(mod$beta_3da_transport, 0.06)
   expect_equal(mod$sd_form_mult, 0.0)
   expect_equal(mod$r_tot_mult, 2.50)
   expect_equal(mod$r_tot_mult_stage, 1.00)
@@ -451,4 +453,100 @@ test_that("enrich_r1_props_total_180s propagates live completed_results momentum
   pr_mix <- predict_180s_h3_batch(MODEL_180S_H3_DEFAULTS, tr_m)
   expect_gt(pr_mix$exp_legs[pr_mix$match_id == "wm1"], 10.0)
   expect_lt(pr_mix$exp_legs[pr_mix$match_id == "wm1"], 13.0)
+})
+
+test_that("Wave 4 M3 180s transport (beta=0.06), stage-conditioned split, scale-matched pbp_avg_h3, and Masters first_to_legs=2L preserve < 1e-12 symmetry", {
+  expect_equal(MODEL_180S_H3_DEFAULTS$beta_3da_transport, 0.06, tolerance = 1e-12)
+  expect_equal(MODEL_180S_H3_DEFAULTS$stage_split_180_weight, 0.60, tolerance = 1e-12)
+  expect_equal(MODEL_180S_H3_DEFAULTS$live_mom_180_weight, 0.25, tolerance = 1e-12)
+
+  # 1. Scale-matched pbp_avg_h3 via compute_player_180s_features(..., all_matches = ...)
+  # PC match raw pbp_3da = 95.0 against 90.0 opp -> clean = 95.0 - 0.50 = 94.50
+  am_sc <- tibble::tibble(
+    match_id = "pc_m1", match_date = as.Date("2026-05-01"),
+    tournament = "pc-1", year = 2026L, tier = "players_championship",
+    round = "L64", is_sets = FALSE,
+    p1_key = "alpha", p2_key = "beta",
+    p1_score = 6L, p2_score = 4L,
+    p1_avg = 95.0, p2_avg = 90.0
+  )
+  pbp_sc <- tibble::tibble(
+    match_id = c("pc_m1", "pc_m1"),
+    player_key = c("alpha", "beta"),
+    match_date = as.Date(c("2026-05-01", "2026-05-01")),
+    tier = c("players_championship", "players_championship"),
+    legs_played = c(10L, 10L),
+    n_180 = c(3L, 2L),
+    pbp_3da = c(95.0, 90.0)
+  )
+  pf_sc <- compute_player_180s_features(pbp_sc, as_of_date = as.Date("2026-05-02"), all_matches = am_sc)
+  expect_equal(pf_sc$pbp_avg_h3[pf_sc$player_key == "alpha"], 94.50, tolerance = 1e-12)
+  # Beta faced 95.0 opp (+5 above 90): 90.0 - 0.155 * 5 - 0.50 = 88.725
+  expect_equal(pf_sc$pbp_avg_h3[pf_sc$player_key == "beta"], 88.725, tolerance = 1e-12)
+
+  # 2. Masters 2025+ (first_to_legs = 2L) vs WC (first_to_legs = 3L) directly inside .h3_eval_core()
+  df_core <- data.table::data.table(
+    first_to = c(4L, 4L),
+    first_to_legs = c(2L, 3L),
+    is_sets = c(TRUE, TRUE),
+    is_stage = c(1L, 1L),
+    eta_skill = c(0.0, 0.0),
+    vol_mult = c(1.0, 1.0),
+    p1_avg_skill = c(97.0, 97.0),
+    p2_avg_skill = c(97.0, 97.0)
+  )
+  ev_core <- darts:::.h3_eval_core(
+    df_core, r1 = c(0.30, 0.30), r2 = c(0.30, 0.30),
+    b0 = 0.45, eta_scale = 0.80, k_disp_legs = 1500.0,
+    sd_form_mult = 0.0, r_tot_mult = 1.0,
+    k_disp_sets = 20.0, k_disp_3way_stage = 20.0,
+    stage_shared_sigma = 0.20, need_3way = TRUE
+  )
+  # Bo3-leg Masters FT4 sets averages ~15-17 legs vs Bo5-leg WC FT4 sets ~23-26 legs
+  expect_lt(ev_core$e_legs[1], 18.0)
+  expect_gt(ev_core$e_legs[1], 13.0)
+  expect_gt(ev_core$e_legs[2], 21.0)
+  expect_lt(ev_core$e_tot[1], ev_core$e_tot[2])
+
+  # 3. predict_180s_h3_matchup: stage-conditioned +0.60*stage_split_eb, +0.25*live_tourn_mom,
+  #    beta_3da_transport = 0.06, Masters first_to_legs = 2L, and exact swap symmetry < 1e-12
+  p1 <- list(
+    avg_skill = 97.0, pbp_avg_h3 = 94.0, stage_split_eb = 2.5, live_tourn_mom = 4.0,
+    vol_sd_3da = 5.4, wl_120 = 150, w180_120 = 42, wl_365 = 350, w180_365 = 98,
+    wsv_365 = 900, w140_365 = 170, w17x_365 = 18, wt19_365 = 72,
+    f9_avg = 104.0, scoring_sd = 36.0, cva_eb_365 = 0.01, darts_won_avg = 14.8
+  )
+  p2 <- list(
+    avg_skill = 94.0, pbp_avg_h3 = 95.5, stage_split_eb = -1.5, live_tourn_mom = -2.0,
+    vol_sd_3da = 6.1, wl_120 = 120, w180_120 = 30, wl_365 = 280, w180_365 = 68,
+    wsv_365 = 750, w140_365 = 125, w17x_365 = 12, wt19_365 = 66,
+    f9_avg = 99.0, scoring_sd = 34.5, cva_eb_365 = -0.01, darts_won_avg = 15.5
+  )
+
+  # Stage boosts p1 (+0.60 * 2.5 = +1.5 3DA) & drops p2 (-0.9 3DA); floor skips stage_split_eb
+  m_stg_ab <- predict_180s_h3_matchup(p1, p2, first_to = 4L, is_sets = TRUE, first_to_legs = 2L, is_stage = 1L)
+  m_stg_ba <- predict_180s_h3_matchup(p2, p1, first_to = 4L, is_sets = TRUE, first_to_legs = 2L, is_stage = 1L)
+  m_flr_ab <- predict_180s_h3_matchup(p1, p2, first_to = 4L, is_sets = TRUE, first_to_legs = 2L, is_stage = 0L)
+  m_wc_ab  <- predict_180s_h3_matchup(p1, p2, first_to = 4L, is_sets = TRUE, first_to_legs = 3L, is_stage = 1L)
+
+  expect_gt(m_stg_ab$rate1_base, m_flr_ab$rate1_base)
+  expect_lt(m_stg_ab$rate2_base, m_flr_ab$rate2_base)
+  expect_lt(m_stg_ab$exp_legs, m_wc_ab$exp_legs - 5.0)
+
+  # Exact swap symmetry (< 1e-12) across expectations, rates, O/U tails, and 3-way probabilities
+  expect_equal(m_stg_ab$exp_legs, m_stg_ba$exp_legs, tolerance = 1e-12)
+  expect_equal(m_stg_ab$exp_180_total, m_stg_ba$exp_180_total, tolerance = 1e-12)
+  expect_equal(m_stg_ab$exp_180_p1, m_stg_ba$exp_180_p2, tolerance = 1e-12)
+  expect_equal(m_stg_ab$exp_180_p2, m_stg_ba$exp_180_p1, tolerance = 1e-12)
+  expect_equal(m_stg_ab$p_most_180_1, m_stg_ba$p_most_180_2, tolerance = 1e-12)
+  expect_equal(m_stg_ab$p_most_180_2, m_stg_ba$p_most_180_1, tolerance = 1e-12)
+  expect_equal(m_stg_ab$p_most_180_tie, m_stg_ba$p_most_180_tie, tolerance = 1e-12)
+  expect_equal(m_stg_ab$p_over, m_stg_ba$p_over, tolerance = 1e-12)
+  expect_equal(m_stg_ab$p_most_180_1 + m_stg_ab$p_most_180_tie + m_stg_ab$p_most_180_2, 1.0, tolerance = 1e-12)
+
+  # Higher beta_3da_transport (0.06 vs 0.02) amplifies positive 3DA transport for rising player p1
+  mod_02 <- modifyList(MODEL_180S_H3_DEFAULTS, list(beta_3da_transport = 0.02))
+  m_02 <- predict_180s_h3_matchup(p1, p2, model = mod_02, first_to = 4L, is_sets = TRUE, first_to_legs = 2L, is_stage = 1L)
+  expect_gt(m_stg_ab$rate1_base, m_02$rate1_base)
+  expect_lt(m_stg_ab$rate2_base, m_02$rate2_base)
 })

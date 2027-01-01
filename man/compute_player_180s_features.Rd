@@ -9,7 +9,8 @@ compute_player_180s_features(
   ratings = NULL,
   visits = NULL,
   as_of_date = NULL,
-  model = NULL
+  model = NULL,
+  all_matches = NULL
 )
 }
 \arguments{
@@ -26,6 +27,11 @@ compute_player_180s_features(
 
 \item{model}{Optional \code{"darts_180s_h3_model"} object (defaults to
 \code{MODEL_180S_H3_DEFAULTS}).}
+
+\item{all_matches}{Optional full match table with \code{match_id}, \code{p1_key},
+\code{p2_key}, \code{p1_avg}, \code{p2_avg}, \code{tier}, \code{tournament} used to place
+\code{pbp_avg_h3} on the exact same opp+DIDO+PC-adjusted 3DA scale as
+\code{avg_clean} (eliminating scale mismatch against zero-PBP qualifiers).}
 }
 \value{
 A tibble with one row per \code{player_key} and zero NaN/Inf values.

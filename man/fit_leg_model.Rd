@@ -15,7 +15,7 @@ fit_leg_model(
   match_form_sd = 0.35,
   match_form_sd_sets = 0.35,
   epistemic_scale = 0.85,
-  stage_split_beta = 0
+  stage_split_beta = 0.1022
 )
 }
 \arguments{
@@ -41,10 +41,11 @@ strictly pre-match differences \code{d_avg}, \code{d_bt}, \code{d_cva}, \code{d_
 \item{epistemic_scale}{Multiplier converting player \code{rating_sd} (in 3DA pts)
 into match-level epistemic logit SD (default \code{0.85}).}
 
-\item{stage_split_beta}{Optional match-logit offset slope on \code{stage_split_eb}
-differential (default \code{0.0} to preserve existing \code{b_stage} artifacts; set
-to \code{0.0779} with \code{default_b_stage = 0.0} for calibrated A1b match-odds
-stage-split adjustment).}
+\item{stage_split_beta}{Match-logit offset slope on \code{stage_split_eb}
+differential applied ONLY on TV/Euro stage matches (\code{is_stage = TRUE},
+zero on floor/Players Championship). Defaults to \code{0.1022} (Wave 4 \code{D3}
+zero-Betfair Tune \verb{< 2025-07-01} fit after decoupling \code{stage_split_eb}
+from \code{avg_skill}). Set to \code{0.0} to disable stage-split adjustment.}
 }
 \value{
 A list of class \code{"darts_leg_model"}.

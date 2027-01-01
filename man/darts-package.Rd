@@ -6,6 +6,8 @@
 \alias{darts-package}
 \title{darts: Darts Analytics, Player Skill Modeling, and Tournament Simulation}
 \description{
+\if{html}{\figure{logo.png}{options: style='float: right' alt='logo' width='120'}}
+
 Tools for scraping professional darts match results and visit-by-visit play-by-play data (DartConnect, Mastercaller, PDC), estimating multi-dimensional player skills (scoring, finishing, Elo, composite ratings), computing exact and Monte Carlo match probabilities, and simulating PDC World Darts Championship brackets for In The Game (ITG).
 }
 \seealso{
