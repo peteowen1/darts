@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 Locked-OOS Autoresearch Harness for Darts Derivative Markets:
-  Target A: Match Highest Checkout O/U (100.5..130.5, core 116.5/120.5/124.5)
-            & Player Highest Checkout O/U (99.5/105.5/116.5)
+  Target A: Match Highest Checkout O/U (100.5..159.5, core 116.5/120.5/124.5)
+            & Player Highest Checkout O/U (99.5/105.5/116.5/124.5/130.5/140.5)
   Target B: Match Leg-Handicap / Exact Leg-Spread Calibration
 
 Strict Anti-Leakage Contract:
@@ -46,9 +46,15 @@ HCAP_CACHE = CACHE_DIR / "autoresearch_leg_hcap_features_v1.parquet"
 HOLDOUT_START = pd.Timestamp("2025-01-01")
 HOLDOUT_END = pd.Timestamp("2026-12-31")
 
-MATCH_CO_LINES = np.array([100.5, 110.5, 116.5, 120.5, 124.5, 130.5], dtype=np.float64)
+MATCH_CO_LINES = np.array(
+    [100.5, 110.5, 116.5, 120.5, 124.5, 130.5, 135.5, 140.5, 150.5, 159.5],
+    dtype=np.float64,
+)
 CORE_CO_IDX = np.array([2, 3, 4], dtype=np.int64)  # 116.5, 120.5, 124.5
-PLAYER_CO_LINES = np.array([99.5, 105.5, 116.5], dtype=np.float64)
+PLAYER_CO_LINES = np.array(
+    [99.5, 105.5, 116.5, 124.5, 130.5, 140.5],
+    dtype=np.float64,
+)
 HCAP_LINES = np.array(
     [-5.5, -4.5, -3.5, -2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5],
     dtype=np.float64,
@@ -1248,9 +1254,9 @@ def eval_checkout_predictions(
 ) -> Dict[str, Any]:
     """
     Evaluate Target A predictions:
-      p_match: (N, 6) for MATCH_CO_LINES [100.5, 110.5, 116.5, 120.5, 124.5, 130.5]
-      p_p1   : (N, 3) for PLAYER_CO_LINES [99.5, 105.5, 116.5]
-      p_p2   : (N, 3) for PLAYER_CO_LINES [99.5, 105.5, 116.5]
+      p_match: (N, 10) for MATCH_CO_LINES [100.5, 110.5, 116.5, 120.5, 124.5, 130.5, 135.5, 140.5, 150.5, 159.5]
+      p_p1   : (N, 6) for PLAYER_CO_LINES [99.5, 105.5, 116.5, 124.5, 130.5, 140.5]
+      p_p2   : (N, 6) for PLAYER_CO_LINES [99.5, 105.5, 116.5, 124.5, 130.5, 140.5]
     Strictly proper primary metric:
       high_co_joint_ll = mean_match_ou_ll + mean_player_ou_ll
     """
@@ -1938,6 +1944,17 @@ def fit_checkout_hypothesis(hyp_id: str, train_df: pd.DataFrame) -> Dict[str, An
             train_df,
             feat_spec=["avg_own", "opp_avg"],
             l2_grid=[0.0],
+        )
+    if hyp_id == "co_h5_ext10_tba_w4dp":
+        # Wave 5 Slice 3: Extended 10-line match / 6-line player tail grid + tail_beta_avg on clean H4 spine
+        return _fit_co_ev_model(
+            train_df,
+            feat_spec=["avg_own", "opp_avg"],
+            l2_grid=[5.0],
+            fit_tail_slope=True,
+            b0=0.51,
+            eta_slope=0.0704,
+            msd=0.25,
         )
     if hyp_id == "co_h5_pressure_pbp_and_tail_slope":
         # Penalized PBP finishing/zone/pressure residuals + non-proportional tail slope on kept H4

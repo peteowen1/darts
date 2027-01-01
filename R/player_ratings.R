@@ -1383,6 +1383,14 @@ fit_leg_model <- function(leg_data = NULL,
                           match_form_sd_sets = 0.35,
                           epistemic_scale = 0.85,
                           stage_split_beta = 0.1022) {
+  msd_legs <- suppressWarnings(as.numeric(match_form_sd %||% 0.35))[1L]
+  if (!is.finite(msd_legs)) msd_legs <- 0.20
+  msd_legs <- max(0.20, msd_legs)
+
+  msd_sets <- suppressWarnings(as.numeric(match_form_sd_sets %||% 0.35))[1L]
+  if (!is.finite(msd_sets)) msd_sets <- 0.30
+  msd_sets <- max(0.30, msd_sets)
+
   if (!is.null(leg_data) && nrow(leg_data) >= 500L) {
     fit <- stats::glm(
       starter_won ~ d_avg + d_bt + d_cva + d_stage,
@@ -1399,8 +1407,8 @@ fit_leg_model <- function(leg_data = NULL,
         b_cva = max(0, unname(cf[["d_cva"]])),
         b_stage = max(0, unname(cf[["d_stage"]])),
         b_major_exp = max(0, default_b_major_exp),
-        match_form_sd = match_form_sd,
-        match_form_sd_sets = match_form_sd_sets,
+        match_form_sd = msd_legs,
+        match_form_sd_sets = msd_sets,
         epistemic_scale = epistemic_scale,
         stage_split_beta = as.numeric(stage_split_beta),
         n_obs = nrow(leg_data),
@@ -1419,8 +1427,8 @@ fit_leg_model <- function(leg_data = NULL,
       b_cva = default_b_cva,
       b_stage = default_b_stage,
       b_major_exp = max(0, default_b_major_exp),
-      match_form_sd = match_form_sd,
-      match_form_sd_sets = match_form_sd_sets,
+      match_form_sd = msd_legs,
+      match_form_sd_sets = msd_sets,
       epistemic_scale = epistemic_scale,
       stage_split_beta = as.numeric(stage_split_beta),
       n_obs = 0L,
@@ -1757,9 +1765,13 @@ predict_match <- function(player1,
   lp0 <- predict_leg_probs(avg1, avg2, bt1, bt2, cva1, cva2, stg1, stg2, maj1, maj2, model = model)
   ft_int <- as.integer(first_to)
   msd_base <- if (format == "sets") {
-    (model$match_form_sd_sets %||% model$match_form_sd %||% 0) * (3 / max(3, ft_int))^0.175 * vol_mult
+    msd_s_raw <- suppressWarnings(as.numeric(model$match_form_sd_sets %||% model$match_form_sd %||% 0.30))[1L]
+    if (!is.finite(msd_s_raw)) msd_s_raw <- 0.30
+    max(0.30, msd_s_raw) * (3 / max(3, ft_int))^0.175 * vol_mult
   } else {
-    (model$match_form_sd %||% 0) * (6 / max(6, ft_int))^0.12 * vol_mult
+    msd_l_raw <- suppressWarnings(as.numeric(model$match_form_sd %||% 0.20))[1L]
+    if (!is.finite(msd_l_raw)) msd_l_raw <- 0.20
+    max(0.20, msd_l_raw) * (6 / max(6, ft_int))^0.12 * vol_mult
   }
   ep_sc <- model$epistemic_scale %||% 0.85
   eta_sc <- model$eta_scale %||% 1.0

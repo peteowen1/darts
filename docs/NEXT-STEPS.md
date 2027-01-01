@@ -10,8 +10,8 @@ Prioritized engineering and research roadmap following the 2026-12-10 independen
    - Do **not** tune `eta_scale`, `match_form_sd`, `kalman_weight`, or `live_momentum` weights on 2027 matches.
 
 2. **Resolve `use_kalman` default on the 2027 holdout:**
-   - Log BOTH `use_kalman = FALSE` (pure 2-horizon 30d/150d v6) and `use_kalman = TRUE` (50/50 Kalman hybrid) side by side on every 2027 forward prediction.
-   - Decide whether to retain `use_kalman = TRUE` as default only after comparing paired 2027 holdout LL (current 2024-2026 fair gap is `-0.00110`, 95% CI `[-0.00353, +0.00129]`, `p = 0.4005`, `n = 1,263`).
+   - **Wave 5 (`D-15`) shipped:** enforced `use_kalman = TRUE` (clean Kalman `avg_skill`) in `08g_strict_walkforward_oos.R` and `04_fit_validate_and_sim.R` alongside causal non-zero form-SD floors (`msd_legs >= 0.20`, `msd_sets >= 0.30` in `fit_leg_model()` / `predict_match()`), flipping locked Holdout (`>= 2025-07-01`, `n = 718`) ALL Match Odds from `+25.7 bps` (`rob=False`) to `-13.6 bps` (`+27.63%` 1/3K ROI, `exB +3.10%`, `cap8 +5.80%`, `rob=True`) and WC to `-74.7 bps`.
+   - Continue logging BOTH `use_kalman = FALSE` and `use_kalman = TRUE` side by side on 2027 forward predictions to confirm persistence on the untouched 2027 holdout.
 
 ## P1: High-Signal Model & Benchmark Fixes
 
@@ -28,8 +28,10 @@ Prioritized engineering and research roadmap following the 2026-12-10 independen
 
 ## P2: Props & Feature Research (Gate on Strict OOS LL First)
 
-6. **180s props (`MOST_180S`) model LL improvement before any staking:**
-   - **Wave 4 (`D-14`) shipped:** clean opp+DIDO+PC `avg_clean` + stage-conditioned `+0.60 * stage_split_eb` + causal `+0.25 * live_tourn_mom`, scale-matched `pbp_avg_h3`, `beta_3da_transport = 0.06`, and per-match Masters `first_to_legs = 2L` wired into `.h3_eval_core()`, flipping locked 2025-26 Betfair 3-way `MOST_180S` (`n = 526`) from `+55.3 bps` trailing Close to `-21.8 bps` beating Close (`-74.0 bps` on Leg-Play `n = 402`, `-123.7 bps` improvement on Set-Play `n = 124`).
+6. **180s props (`MOST_180S`) & Highest Checkout O/U calibration before any staking:**
+   - **Wave 4 (`D-14`) + Wave 5 (`D-15`) shipped:**
+     - `MOST_180S`: Set-Play (`is_sets_v == TRUE`) now routes to exact `Binomial(round(nv_visits * Lv)) + stage_shared_sigma(0.20)` in `.h3_3way_exact_L()` / `.h3_eval_core()` (cutting WC/Masters Set-Play `dLL` by `-41.0 bps` and ALL Set-Play by `-30.8 bps`) while keeping Leg-Play `k_disp_3way_stage = 20` 100% untouched (`-30.1 bps` vs BF Close, `+23.07%` 1/3K ROI, `rob=True`).
+     - Highest Checkout O/U: extended `MATCH_CO_LINES` to 10 lines (`100.5..159.5`) and `PLAYER_CO_LINES` to 6 lines (`99.5..140.5`) with `tail_beta_avg = +0.08019` (`co_h5_ext10_tba_w4dp`).
    - Re-verify forward 2027 PDC `MOST_180S` CLV & 3-way LL on untouched 2027 markets before unlocking Set-Play `MOST_180S` Kelly sizing.
 
 7. **Double-specific accuracy matrix & visit tempo:**

@@ -550,3 +550,108 @@ test_that("Wave 4 M3 180s transport (beta=0.06), stage-conditioned split, scale-
   expect_gt(m_stg_ab$rate1_base, m_02$rate1_base)
   expect_lt(m_stg_ab$rate2_base, m_02$rate2_base)
 })
+
+test_that("Wave 5 Slice 1 routes Set-Play 3-way MOST_180S to Binomial+shared (sharper than NB(20)) with < 1e-12 symmetry while Leg-Play is untouched", {
+  # 1. Direct .h3_3way_exact_L comparison on identical long Set-Play (FT5 sets) leg distribution:
+  #    is_sets_v = TRUE uses Binomial(round(5 * Lv)) + shared(0.20) vs legacy NB(size=20) + shared(0.20)
+  dp_sets <- darts:::.h3_dp_leg_dists_vec(0.66, 0.56, ft_v = 5L, is_sets_v = TRUE, first_to_legs = 3L, round_ph = FALSE)
+  p3_binom <- darts:::.h3_3way_exact_L(
+    r1_v = 0.38, r2_v = 0.24, dp_obj = dp_sets, nv_visits = 5.0, k_d = 30.0,
+    is_stage_v = TRUE, k_3way_stage = 20.0, stage_shared_sigma = 0.20, is_sets_v = TRUE
+  )
+  p3_nb20 <- darts:::.h3_3way_exact_L(
+    r1_v = 0.38, r2_v = 0.24, dp_obj = dp_sets, nv_visits = 5.0, k_d = 30.0,
+    is_stage_v = TRUE, k_3way_stage = 20.0, stage_shared_sigma = 0.20, is_sets_v = FALSE
+  )
+  cond_p1_binom <- p3_binom[1, 1] / (p3_binom[1, 1] + p3_binom[1, 3])
+  cond_p1_nb20  <- p3_nb20[1, 1]  / (p3_nb20[1, 1]  + p3_nb20[1, 3])
+  # Eliminating NB(20) variance explosion sharpens favourite conditional win probability in long Set-Play
+  expect_gt(cond_p1_binom, cond_p1_nb20 + 0.03)
+  expect_equal(sum(p3_binom[1, ]), 1.0, tolerance = 1e-12)
+
+  # 2. Leg-Play (is_sets_v = FALSE) is 100% untouched (identical to is_sets_v = NULL) and still uses k_disp_3way_stage = 20
+  dp_legs <- darts:::.h3_dp_leg_dists_vec(0.66, 0.56, ft_v = 10L, is_sets_v = FALSE, round_ph = FALSE)
+  p3_leg_false <- darts:::.h3_3way_exact_L(
+    r1_v = 0.38, r2_v = 0.24, dp_obj = dp_legs, nv_visits = 5.0, k_d = 20.0,
+    is_stage_v = TRUE, k_3way_stage = 20.0, stage_shared_sigma = 0.20, is_sets_v = FALSE
+  )
+  p3_leg_null <- darts:::.h3_3way_exact_L(
+    r1_v = 0.38, r2_v = 0.24, dp_obj = dp_legs, nv_visits = 5.0, k_d = 20.0,
+    is_stage_v = TRUE, k_3way_stage = 20.0, stage_shared_sigma = 0.20, is_sets_v = NULL
+  )
+  expect_equal(p3_leg_false, p3_leg_null, tolerance = 1e-15)
+
+  # Changing k_disp_3way_stage changes Leg-Play 3-way probs, but leaves Set-Play 3-way probs invariant
+  mod_k20  <- modifyList(MODEL_180S_H3_DEFAULTS, list(k_disp_3way_stage = 20.0))
+  mod_k500 <- modifyList(MODEL_180S_H3_DEFAULTS, list(k_disp_3way_stage = 500.0))
+  p_a <- list(avg_skill = 101.0, vol_sd_3da = 5.5, wl_120 = 180, w180_120 = 66, wl_365 = 400, w180_365 = 148)
+  p_b <- list(avg_skill = 92.5,  vol_sd_3da = 6.0, wl_120 = 160, w180_120 = 36, wl_365 = 340, w180_365 = 78)
+
+  leg_k20  <- predict_180s_h3_matchup(p_a, p_b, eta_skill = 0.45, first_to = 10L, is_sets = FALSE, is_stage = 1L, model = mod_k20)
+  leg_k500 <- predict_180s_h3_matchup(p_a, p_b, eta_skill = 0.45, first_to = 10L, is_sets = FALSE, is_stage = 1L, model = mod_k500)
+  set_k20  <- predict_180s_h3_matchup(p_a, p_b, eta_skill = 0.45, first_to = 5L,  is_sets = TRUE,  is_stage = 1L, model = mod_k20)
+  set_k500 <- predict_180s_h3_matchup(p_a, p_b, eta_skill = 0.45, first_to = 5L,  is_sets = TRUE,  is_stage = 1L, model = mod_k500)
+  expect_gt(abs(leg_k20$p_most_180_1 - leg_k500$p_most_180_1), 0.01)
+  expect_equal(set_k20$p_most_180_1, set_k500$p_most_180_1, tolerance = 1e-12)
+  expect_equal(set_k20$p_most_180_tie, set_k500$p_most_180_tie, tolerance = 1e-12)
+
+  # 3. Exact P1 <-> P2 swap symmetry (< 1e-12) on BOTH Set-Play and Leg-Play, including mixed batches
+  df_mix_ab <- data.table::data.table(
+    first_to = c(5L, 4L, 10L, 6L),
+    first_to_legs = c(3L, 2L, 3L, 3L),
+    is_sets = c(TRUE, TRUE, FALSE, FALSE),
+    is_stage = c(1L, 1L, 1L, 0L),
+    eta_skill = c(0.45, -0.20, 0.35, -0.15),
+    vol_mult = c(1.0, 1.05, 0.95, 1.0),
+    p1_avg_skill = c(101.0, 94.0, 99.0, 91.0),
+    p2_avg_skill = c(92.5, 97.5, 93.0, 94.0)
+  )
+  df_mix_ba <- data.table::copy(df_mix_ab)
+  df_mix_ba[, `:=`(eta_skill = -eta_skill, p1_avg_skill = df_mix_ab$p2_avg_skill, p2_avg_skill = df_mix_ab$p1_avg_skill)]
+  r1_mix <- c(0.38, 0.25, 0.34, 0.22)
+  r2_mix <- c(0.24, 0.33, 0.23, 0.29)
+
+  ev_ab <- darts:::.h3_eval_core(
+    df_mix_ab, r1 = r1_mix, r2 = r2_mix,
+    b0 = 0.45, eta_scale = 0.80, k_disp_legs = 1500.0,
+    sd_form_mult = 0.0, r_tot_mult = 2.50,
+    k_disp_sets = 30.0, k_disp_legs_stage = 20.0,
+    k_disp_3way_stage = 20.0, stage_shared_sigma = 0.20,
+    r_tot_mult_stage = 1.00, nv_visits = 5.0, need_3way = TRUE
+  )
+  ev_ba <- darts:::.h3_eval_core(
+    df_mix_ba, r1 = r2_mix, r2 = r1_mix,
+    b0 = 0.45, eta_scale = 0.80, k_disp_legs = 1500.0,
+    sd_form_mult = 0.0, r_tot_mult = 2.50,
+    k_disp_sets = 30.0, k_disp_legs_stage = 20.0,
+    k_disp_3way_stage = 20.0, stage_shared_sigma = 0.20,
+    r_tot_mult_stage = 1.00, nv_visits = 5.0, need_3way = TRUE
+  )
+  expect_equal(ev_ab$p1, ev_ba$p2, tolerance = 1e-12)
+  expect_equal(ev_ab$p2, ev_ba$p1, tolerance = 1e-12)
+  expect_equal(ev_ab$pt, ev_ba$pt, tolerance = 1e-12)
+  expect_equal(ev_ab$p1 + ev_ab$pt + ev_ab$p2, rep(1.0, 4L), tolerance = 1e-12)
+
+  # Mixed-batch rows match isolated single-row evaluations identically
+  ev_s1 <- darts:::.h3_eval_core(
+    df_mix_ab[1L], r1 = r1_mix[1L], r2 = r2_mix[1L],
+    b0 = 0.45, eta_scale = 0.80, k_disp_legs = 1500.0,
+    sd_form_mult = 0.0, r_tot_mult = 2.50,
+    k_disp_sets = 30.0, k_disp_legs_stage = 20.0,
+    k_disp_3way_stage = 20.0, stage_shared_sigma = 0.20,
+    r_tot_mult_stage = 1.00, nv_visits = 5.0, need_3way = TRUE
+  )
+  ev_l3 <- darts:::.h3_eval_core(
+    df_mix_ab[3L], r1 = r1_mix[3L], r2 = r2_mix[3L],
+    b0 = 0.45, eta_scale = 0.80, k_disp_legs = 1500.0,
+    sd_form_mult = 0.0, r_tot_mult = 2.50,
+    k_disp_sets = 30.0, k_disp_legs_stage = 20.0,
+    k_disp_3way_stage = 20.0, stage_shared_sigma = 0.20,
+    r_tot_mult_stage = 1.00, nv_visits = 5.0, need_3way = TRUE
+  )
+  # Mixed-batch rows match isolated single-row evaluations (within 1e-8 due to shared batch KMAX tail)
+  expect_equal(ev_ab$p1[1L], ev_s1$p1[1L], tolerance = 1e-12)
+  expect_equal(ev_ab$pt[1L], ev_s1$pt[1L], tolerance = 1e-12)
+  expect_equal(ev_ab$p1[3L], ev_l3$p1[1L], tolerance = 1e-8)
+  expect_equal(ev_ab$pt[3L], ev_l3$pt[1L], tolerance = 1e-8)
+})

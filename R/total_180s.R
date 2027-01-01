@@ -836,7 +836,8 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
 }
 
 .h3_3way_exact_L <- function(r1_v, r2_v, dp_obj, nv_visits = 5.0, k_d = 1500.0, kmax_cap = 140L,
-                             is_stage_v = NULL, k_3way_stage = NULL, stage_shared_sigma = 0.0) {
+                             is_stage_v = NULL, k_3way_stage = NULL, stage_shared_sigma = 0.0,
+                             is_sets_v = NULL) {
   n <- length(r1_v)
   u_len <- vapply(dp_obj$u_dist, function(x) length(x$legs), integer(1L))
   r_len <- u_len[dp_obj$m_idx]
@@ -846,11 +847,13 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
   L_all <- unlist(u_L[dp_obj$m_idx], use.names = FALSE)
   P_all <- unlist(u_P[dp_obj$m_idx], use.names = FALSE)
 
-  use_nb_stage <- !is.null(k_3way_stage) && is.finite(as.numeric(k_3way_stage)) &&
-    !is.null(is_stage_v) && any(as.logical(is_stage_v))
-  stg_row <- if (use_nb_stage) rep_len(as.logical(is_stage_v), n) else rep(FALSE, n)
-  k3_stg <- if (use_nb_stage) max(0.5, as.numeric(k_3way_stage)) else NA_real_
-  s_sh <- if (use_nb_stage && !is.null(stage_shared_sigma) && is.finite(as.numeric(stage_shared_sigma))) {
+  stg_row <- if (!is.null(is_stage_v)) rep_len(as.logical(is_stage_v), n) else rep(FALSE, n)
+  sets_row <- if (!is.null(is_sets_v)) rep_len(as.logical(is_sets_v), n) else rep(FALSE, n)
+  has_k3_stage <- !is.null(k_3way_stage) && is.finite(as.numeric(k_3way_stage))
+  use_nb_stage <- has_k3_stage && any(stg_row & !sets_row)
+  use_binom_sets_stage <- is.finite(nv_visits) && any(stg_row & sets_row)
+  k3_stg <- if (has_k3_stage) max(0.5, as.numeric(k_3way_stage)) else NA_real_
+  s_sh <- if ((use_nb_stage || use_binom_sets_stage) && !is.null(stage_shared_sigma) && is.finite(as.numeric(stage_shared_sigma))) {
     max(0.0, as.numeric(stage_shared_sigma))
   } else {
     0.0
@@ -877,6 +880,27 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
     list(pw1 = pw1_b, pt = pt_b)
   }
 
+  binom_3way_block <- function(m1_b, m2_b, sz_b, kmax_b) {
+    ns_b <- length(m1_b)
+    kb <- min(as.integer(sz_b), as.integer(kmax_b))
+    kk_b <- 0:kb
+    pr1_b <- pmin(0.95, pmax(1e-5, m1_b / sz_b))
+    pr2_b <- pmin(0.95, pmax(1e-5, m2_b / sz_b))
+    p1_b <- matrix(stats::dbinom(rep(kk_b, each = ns_b), size = sz_b, prob = rep(pr1_b, times = kb + 1L)), nrow = ns_b)
+    p2_b <- matrix(stats::dbinom(rep(kk_b, each = ns_b), size = sz_b, prob = rep(pr2_b, times = kb + 1L)), nrow = ns_b)
+    p1_b <- p1_b / pmax(1e-15, rowSums(p1_b))
+    p2_b <- p2_b / pmax(1e-15, rowSums(p2_b))
+    pt_b <- rowSums(p1_b * p2_b)
+    if (ns_b == 1L) {
+      cdf2_b <- c(0.0, cumsum(p2_b[1L, -(kb + 1L)]))
+      pw1_b <- sum(p1_b[1L, ] * cdf2_b)
+    } else {
+      cdf2_b <- cbind(0.0, t(apply(p2_b[, -(kb + 1L), drop = FALSE], 1L, cumsum)))
+      pw1_b <- rowSums(p1_b * cdf2_b)
+    }
+    list(pw1 = pw1_b, pt = pt_b)
+  }
+
   p3_out <- matrix(0.0, nrow = n, ncol = 3L)
   uL_vals <- sort(unique(L_all))
   for (Lv in uL_vals) {
@@ -886,15 +910,46 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
     m1 <- pmax(0.02, Lv * r1_v[ri])
     m2 <- pmax(0.02, Lv * r2_v[ri])
     m_max <- max(m1, m2)
-    z_hi <- if (use_nb_stage && s_sh > 0.0 && any(stg_row[ri])) exp(s_sh * max(gh_z_sh) - 0.5 * s_sh^2) else 1.0
-    m_tail <- m_max * z_hi
-    k_eff_min <- if (use_nb_stage) min(k3_stg, min(as.numeric(k_d))) else min(as.numeric(k_d))
-    KMAX <- max(20L, min(as.integer(kmax_cap), as.integer(ceiling(m_tail + 6.0 * sqrt(m_tail + m_tail^2 / max(1.0, k_eff_min) + 1.0)))))
-    kk <- 0:KMAX
     ns <- length(ri)
     is_stg_s <- stg_row[ri]
+    is_sets_s <- sets_row[ri]
+    is_stg_set_s <- is_stg_s & is_sets_s & is.finite(nv_visits)
+    is_stg_leg_nb_s <- is_stg_s & !is_sets_s & has_k3_stage
 
-    if (use_nb_stage && s_sh > 0.0 && all(is_stg_s)) {
+    z_hi <- if (s_sh > 0.0 && any(is_stg_set_s | is_stg_leg_nb_s)) exp(s_sh * max(gh_z_sh) - 0.5 * s_sh^2) else 1.0
+    m_tail <- m_max * z_hi
+    k_eff_min <- if (any(is_stg_leg_nb_s)) min(k3_stg, min(as.numeric(k_d))) else min(as.numeric(k_d))
+    KMAX <- max(20L, min(as.integer(kmax_cap), as.integer(ceiling(m_tail + 6.0 * sqrt(m_tail + m_tail^2 / max(1.0, k_eff_min) + 1.0)))))
+    kk <- 0:KMAX
+
+    # Wave 5 Slice 1: Set-Play ONLY uses exact Binomial(size = round(nv_visits * Lv), prob = (m * zf) / size)
+    # integrated over stage_shared_sigma, eliminating the 6x-15x NB(size=20) variance explosion in long sets
+    # while keeping k_disp_3way_stage = 20 100% untouched on Leg-Play (is_sets_v == FALSE).
+    if (all(is_stg_set_s)) {
+      sz <- max(1L, as.integer(round(nv_visits * Lv)))
+      KMAX_bin <- min(sz, max(20L, min(as.integer(kmax_cap), as.integer(ceiling(m_tail + 6.0 * sqrt(m_tail + 1.0))))))
+      pw1 <- numeric(ns)
+      pt <- numeric(ns)
+      if (s_sh > 0.0) {
+        for (gz in seq_along(gh_z_sh)) {
+          zf <- exp(s_sh * gh_z_sh[gz] - 0.5 * s_sh^2)
+          blk <- binom_3way_block(m1 * zf, m2 * zf, sz, KMAX_bin)
+          pw1 <- pw1 + gh_w_sh[gz] * blk$pw1
+          pt <- pt + gh_w_sh[gz] * blk$pt
+        }
+      } else {
+        blk <- binom_3way_block(m1, m2, sz, KMAX_bin)
+        pw1 <- blk$pw1
+        pt <- blk$pt
+      }
+      pw2 <- pmax(0.0, 1.0 - pw1 - pt)
+      p3_out[ri, 1L] <- p3_out[ri, 1L] + wi * pw1
+      p3_out[ri, 2L] <- p3_out[ri, 2L] + wi * pt
+      p3_out[ri, 3L] <- p3_out[ri, 3L] + wi * pw2
+      next
+    }
+
+    if (use_nb_stage && s_sh > 0.0 && all(is_stg_leg_nb_s)) {
       pw1 <- numeric(ns)
       pt <- numeric(ns)
       for (gz in seq_along(gh_z_sh)) {
@@ -910,7 +965,7 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
       next
     }
 
-    if (use_nb_stage && all(is_stg_s)) {
+    if (use_nb_stage && all(is_stg_leg_nb_s)) {
       p1_m <- matrix(stats::dnbinom(rep(kk, each = ns), size = k3_stg, mu = rep(m1, times = KMAX + 1L)), nrow = ns)
       p2_m <- matrix(stats::dnbinom(rep(kk, each = ns), size = k3_stg, mu = rep(m2, times = KMAX + 1L)), nrow = ns)
     } else if (is.finite(nv_visits)) {
@@ -919,18 +974,18 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
       pr2 <- pmin(0.95, pmax(1e-5, m2 / sz))
       p1_m <- matrix(stats::dbinom(rep(kk, each = ns), size = sz, prob = rep(pr1, times = KMAX + 1L)), nrow = ns)
       p2_m <- matrix(stats::dbinom(rep(kk, each = ns), size = sz, prob = rep(pr2, times = KMAX + 1L)), nrow = ns)
-      if (use_nb_stage && any(is_stg_s) && s_sh <= 0.0) {
-        si <- which(is_stg_s)
+      if (use_nb_stage && any(is_stg_leg_nb_s) && s_sh <= 0.0) {
+        si <- which(is_stg_leg_nb_s)
         n_si <- length(si)
         p1_m[si, ] <- matrix(stats::dnbinom(rep(kk, each = n_si), size = k3_stg, mu = rep(m1[si], times = KMAX + 1L)), nrow = n_si)
         p2_m[si, ] <- matrix(stats::dnbinom(rep(kk, each = n_si), size = k3_stg, mu = rep(m2[si], times = KMAX + 1L)), nrow = n_si)
       }
-    } else if (all(k_d >= 1000.0) && !any(is_stg_s)) {
+    } else if (all(k_d >= 1000.0) && !any(is_stg_leg_nb_s)) {
       p1_m <- matrix(stats::dpois(rep(kk, each = ns), lambda = rep(m1, times = KMAX + 1L)), nrow = ns)
       p2_m <- matrix(stats::dpois(rep(kk, each = ns), lambda = rep(m2, times = KMAX + 1L)), nrow = ns)
     } else {
       kv <- if (length(k_d) == 1L) rep(as.numeric(k_d), ns) else as.numeric(k_d)[ri]
-      if (use_nb_stage && any(is_stg_s) && s_sh <= 0.0) kv[is_stg_s] <- k3_stg
+      if (use_nb_stage && any(is_stg_leg_nb_s) && s_sh <= 0.0) kv[is_stg_leg_nb_s] <- k3_stg
       p1_m <- matrix(stats::dnbinom(rep(kk, each = ns), size = rep(kv, times = KMAX + 1L), mu = rep(m1, times = KMAX + 1L)), nrow = ns)
       p2_m <- matrix(stats::dnbinom(rep(kk, each = ns), size = rep(kv, times = KMAX + 1L), mu = rep(m2, times = KMAX + 1L)), nrow = ns)
     }
@@ -944,13 +999,28 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
       cdf2 <- cbind(0.0, t(apply(p2_m[, -(KMAX + 1L), drop = FALSE], 1L, cumsum)))
       pw1 <- rowSums(p1_m * cdf2)
     }
-    if (use_nb_stage && s_sh > 0.0 && any(is_stg_s)) {
-      si <- which(is_stg_s)
+    if (use_nb_stage && s_sh > 0.0 && any(is_stg_leg_nb_s)) {
+      si <- which(is_stg_leg_nb_s)
       pw1_s <- numeric(length(si))
       pt_s <- numeric(length(si))
       for (gz in seq_along(gh_z_sh)) {
         zf <- exp(s_sh * gh_z_sh[gz] - 0.5 * s_sh^2)
         blk <- nb_3way_block(pmax(0.02, m1[si] * zf), pmax(0.02, m2[si] * zf), rep(k3_stg, length(si)), KMAX)
+        pw1_s <- pw1_s + gh_w_sh[gz] * blk$pw1
+        pt_s <- pt_s + gh_w_sh[gz] * blk$pt
+      }
+      pw1[si] <- pw1_s
+      pt[si] <- pt_s
+    }
+    if (use_binom_sets_stage && s_sh > 0.0 && any(is_stg_set_s)) {
+      si <- which(is_stg_set_s)
+      sz <- max(1L, as.integer(round(nv_visits * Lv)))
+      KMAX_bin <- min(sz, max(20L, min(as.integer(kmax_cap), as.integer(ceiling(m_tail + 6.0 * sqrt(m_tail + 1.0))))))
+      pw1_s <- numeric(length(si))
+      pt_s <- numeric(length(si))
+      for (gz in seq_along(gh_z_sh)) {
+        zf <- exp(s_sh * gh_z_sh[gz] - 0.5 * s_sh^2)
+        blk <- binom_3way_block(m1[si] * zf, m2[si] * zf, sz, KMAX_bin)
         pw1_s <- pw1_s + gh_w_sh[gz] * blk$pw1
         pt_s <- pt_s + gh_w_sh[gz] * blk$pt
       }
@@ -1157,7 +1227,8 @@ predict_total_180s_dp_nb_gh <- function(rate1_per_leg,
         p3_acc <- p3_acc + wg * .h3_3way_exact_L(
           rf1, rf2, lm_g, nv_visits = nv_visits, k_d = k_d, kmax_cap = kmax,
           is_stage_v = is_stg_v, k_3way_stage = k_disp_3way_stage,
-          stage_shared_sigma = stage_shared_sigma
+          stage_shared_sigma = stage_shared_sigma,
+          is_sets_v = is_sets_v
         )
       } else {
         p3_acc <- p3_acc + wg * .h3_nb_3way_vec(m1_g, m2_g, k_d, kmax = kmax)
@@ -2900,6 +2971,7 @@ write_180s_model_json <- function(model = NULL, path) {
       nv_visits = if (is.finite(mod$nv_visits %||% 5.0)) as.numeric(mod$nv_visits %||% 5.0) else NULL,
       vol_disp_alpha = as.numeric(mod$vol_disp_alpha %||% 0.0),
       exact_dp_leg_mix_3way = TRUE,
+      set_play_3way_binom_shared = TRUE,
       r_tot_min = 0.5,
       r_tot_max = 500.0,
       msd_legs = 0.25,
