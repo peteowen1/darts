@@ -1147,8 +1147,7 @@ estimate_player_ratings <- function(matches,
     dplyr::left_join(bt_tbl |> dplyr::select(player_key, bt_theta), by = "player_key") |>
     dplyr::left_join(stage_split_tbl |> dplyr::select(player_key, stage_split_eb), by = "player_key") |>
     dplyr::mutate(
-      stage_split_eb = dplyr::coalesce(stage_split_eb, 0.0),
-      avg_skill = avg_skill + 0.80 * stage_split_eb
+      stage_split_eb = dplyr::coalesce(stage_split_eb, 0.0)
     )
   if (!is.null(elo_tbl)) {
     ratings <- ratings |>
@@ -1366,10 +1365,11 @@ estimate_player_ratings <- function(matches,
 #' @param match_form_sd_sets Match-day random form SD on leg-logit scale (WC sets).
 #' @param epistemic_scale Multiplier converting player `rating_sd` (in 3DA pts)
 #'   into match-level epistemic logit SD (default `0.85`).
-#' @param stage_split_beta Optional match-logit offset slope on `stage_split_eb`
-#'   differential (default `0.0` to preserve existing `b_stage` artifacts; set
-#'   to `0.0779` with `default_b_stage = 0.0` for calibrated A1b match-odds
-#'   stage-split adjustment).
+#' @param stage_split_beta Match-logit offset slope on `stage_split_eb`
+#'   differential applied ONLY on TV/Euro stage matches (`is_stage = TRUE`,
+#'   zero on floor/Players Championship). Defaults to `0.1022` (Wave 4 `D3`
+#'   zero-Betfair Tune `< 2025-07-01` fit after decoupling `stage_split_eb`
+#'   from `avg_skill`). Set to `0.0` to disable stage-split adjustment.
 #' @return A list of class `"darts_leg_model"`.
 #' @export
 fit_leg_model <- function(leg_data = NULL,
@@ -1382,7 +1382,7 @@ fit_leg_model <- function(leg_data = NULL,
                           match_form_sd = 0.35,
                           match_form_sd_sets = 0.35,
                           epistemic_scale = 0.85,
-                          stage_split_beta = 0.0) {
+                          stage_split_beta = 0.1022) {
   if (!is.null(leg_data) && nrow(leg_data) >= 500L) {
     fit <- stats::glm(
       starter_won ~ d_avg + d_bt + d_cva + d_stage,
@@ -1474,33 +1474,78 @@ predict_leg_probs <- function(p1_avg,
   list(p_hold_1 = p_hold_1, p_hold_2 = p_hold_2, p_bull_1 = p_bull_1, eta_skill = eta_skill)
 }
 
+# Internal helper: strict chronological round rank within a tournament
+# (Prelim/L128/R1 = 1 < L96/L64/R2 = 2 < Last 48 = 3 < Last 32 = 4 <
+#  Last 16 = 5 < QF = 6 < SF = 7 < Final = 8; unknown = 0L)
+.darts_round_ord <- function(r) {
+  if (is.null(r)) return(integer(0))
+  if (is.numeric(r)) {
+    v <- suppressWarnings(as.integer(r))
+    v[is.na(v) | v < 0L] <- 0L
+    return(v)
+  }
+  rl <- tolower(trimws(as.character(r)))
+  out <- integer(length(rl))
+  out[grepl("prelim|qualif|last 128|l128|round 1|\\br1\\b|group", rl)] <- 1L
+  out[grepl("last 96|l96|last 64|l64|round 2|\\br2\\b", rl)] <- 2L
+  out[grepl("last 48|\\bl48\\b", rl)] <- 3L
+  out[grepl("last 32|\\bl32\\b|round 3|\\br3\\b", rl)] <- 4L
+  out[grepl("last 16|\\bl16\\b|round 4|\\br4\\b", rl)] <- 5L
+  out[grepl("quarter|\\bqf\\b", rl)] <- 6L
+  out[grepl("semi|\\bsf\\b", rl)] <- 7L
+  out[grepl("^final$|grand final|\\bfinal\\b", rl) & !grepl("quarter|semi", rl)] <- 8L
+  out
+}
+
 #' Apply Within-Tournament Live 3DA Momentum to Player Ratings
 #'
 #' Updates each player's `avg_skill` using completed matches from the current
-#' tournament (e.g. Friday/Saturday European Tour rounds before Sunday L16->Final
-#' pricing, or earlier World Championship rounds). Empirically validated across
-#' 2,497 TV Major next-round performances (`t = +17.52`, `z = +3.34`) and closes
-#' the European Tour Sunday finals-day gap (`n = 163`).
+#' tournament (e.g. Friday/Saturday European Tour rounds and earlier Sunday
+#' same-day rounds before QF/SF/Final pricing, or earlier World Championship
+#' rounds). Supports strictly causal same-day prior-round filtering via
+#' `round_ord < current_round_ord` (`Last 48 < Last 32 < Last 16 < QF < SF < Final`)
+#' and opponent/DIDO-adjusted `avg_clean`.
 #'
 #' The adjustment uses shrinkage `weight * (n / (n + 1)) * (live_avg - pre_avg_skill)`
 #' clamped to `[-cap, +cap]` (defaults: `weight = 0.22`, `cap = 2.5`), filtering
-#' out anomalous/missing 3DAs outside `[50, 130]`.
+#' out anomalous/missing 3DAs outside `[45, 135]`.
 #'
 #' @param ratings Tibble of pre-tournament player ratings containing `player_key`
 #'   and `avg_skill`.
 #' @param completed_results Data frame of completed matches in the current event
 #'   with columns `p1_key`, `p2_key`, `p1_avg`, `p2_avg` (or `player1`, `player2`
-#'   which are normalized via [make_player_key()]).
+#'   which are normalized via [make_player_key()]), and optionally `match_date`,
+#'   `round`, `round_ord`, `tournament`.
 #' @param weight Shrinkage multiplier on the within-tournament 3DA residual
 #'   (default `0.22`).
 #' @param cap Symmetric cap in 3DA points on `live_delta` (default `2.5`).
+#' @param current_date Optional target match `Date`. When provided alongside
+#'   `completed_results$match_date`, enforces strict causality: keeps matches
+#'   with `match_date < current_date`, or same-day matches strictly prior in
+#'   round order (`match_date == current_date & round_ord > 0 & round_ord < current_round_ord`),
+#'   within `max_days_back` days.
+#' @param current_round Optional target match round label (e.g. `"Quarter-finals"`,
+#'   `"SF"`, `"Final"`) or integer round rank used to derive `current_round_ord`.
+#' @param current_round_ord Optional explicit integer round rank of the target
+#'   match (`Last 48 = 3 < Last 32 = 4 < Last 16 = 5 < QF = 6 < SF = 7 < Final = 8`).
+#' @param max_days_back Maximum calendar-day lookback window when `current_date`
+#'   is supplied (default `21L`).
+#' @param opp_adjust Logical; if `TRUE` (default), applies opponent-3DA
+#'   adjustment `-0.155 * (opp_adj - 90.0)` alongside the DIDO `+7.8` offset
+#'   to produce `avg_clean` (coalescing missing/invalid opponent 3DA to neutral
+#'   `90.0`).
 #' @return `ratings` with updated `avg_skill`, plus `pre_avg_skill`, `live_n`,
 #'   `live_avg`, and `live_delta` columns.
 #' @export
 apply_live_tournament_momentum <- function(ratings,
                                            completed_results = NULL,
                                            weight = 0.22,
-                                           cap = 2.5) {
+                                           cap = 2.5,
+                                           current_date = NULL,
+                                           current_round = NULL,
+                                           current_round_ord = NULL,
+                                           max_days_back = 21L,
+                                           opp_adjust = TRUE) {
   out <- tibble::as_tibble(ratings)
   if (!("pre_avg_skill" %in% names(out))) {
     out$pre_avg_skill <- out$avg_skill
@@ -1524,6 +1569,41 @@ apply_live_tournament_momentum <- function(ratings,
     return(out)
   }
 
+  # Strict causal date + same-day prior-round filtering
+  cur_r_ord <- if (!is.null(current_round_ord)) {
+    suppressWarnings(as.integer(current_round_ord)[1L])
+  } else if (!is.null(current_round)) {
+    .darts_round_ord(current_round)[1L]
+  } else {
+    NA_integer_
+  }
+  cr_r_ord <- if ("round_ord" %in% names(cr)) {
+    v <- suppressWarnings(as.integer(cr$round_ord))
+    v[is.na(v) | v < 0L] <- 0L
+    v
+  } else if ("round" %in% names(cr)) {
+    .darts_round_ord(cr$round)
+  } else {
+    rep(0L, nrow(cr))
+  }
+
+  if (!is.null(current_date) && "match_date" %in% names(cr)) {
+    cur_d <- as.Date(current_date)[1L]
+    cr_d <- suppressWarnings(as.Date(cr$match_date))
+    can_same_day <- !is.na(cur_r_ord) && cur_r_ord > 0L
+    keep <- !is.na(cr_d) &
+      (as.numeric(cur_d - cr_d) <= as.numeric(max_days_back)) &
+      (cr_d < cur_d | (can_same_day & cr_d == cur_d & cr_r_ord > 0L & cr_r_ord < cur_r_ord))
+    cr <- cr[keep, , drop = FALSE]
+  } else if (!is.na(cur_r_ord) && cur_r_ord > 0L) {
+    keep <- !is.na(cr_r_ord) & cr_r_ord > 0L & cr_r_ord < cur_r_ord
+    cr <- cr[keep, , drop = FALSE]
+  }
+
+  if (nrow(cr) == 0L) {
+    return(out)
+  }
+
   dido_add <- if ("tournament" %in% names(cr)) {
     ifelse(as.character(cr$tournament) %in% DARTS_DEFAULTS$dido_tournaments,
            DARTS_DEFAULTS$dido_avg_offset, 0.0)
@@ -1531,11 +1611,24 @@ apply_live_tournament_momentum <- function(ratings,
     rep(0.0, nrow(cr))
   }
 
+  a1_raw <- suppressWarnings(as.numeric(cr$p1_avg))
+  a2_raw <- suppressWarnings(as.numeric(cr$p2_avg))
+  a1_adj <- ifelse(is.finite(a1_raw) & a1_raw >= 45 & a1_raw <= 135, a1_raw + dido_add, NA_real_)
+  a2_adj <- ifelse(is.finite(a2_raw) & a2_raw >= 45 & a2_raw <= 135, a2_raw + dido_add, NA_real_)
+
+  if (isTRUE(opp_adjust)) {
+    a1_clean <- a1_adj - 0.155 * (ifelse(is.finite(a2_adj), a2_adj, 90.0) - 90.0)
+    a2_clean <- a2_adj - 0.155 * (ifelse(is.finite(a1_adj), a1_adj, 90.0) - 90.0)
+  } else {
+    a1_clean <- a1_adj
+    a2_clean <- a2_adj
+  }
+
   live_avgs <- dplyr::bind_rows(
-    cr |> dplyr::transmute(player_key = as.character(p1_key), avg = suppressWarnings(as.numeric(p1_avg)) + dido_add),
-    cr |> dplyr::transmute(player_key = as.character(p2_key), avg = suppressWarnings(as.numeric(p2_avg)) + dido_add)
+    tibble::tibble(player_key = as.character(cr$p1_key), avg = a1_clean),
+    tibble::tibble(player_key = as.character(cr$p2_key), avg = a2_clean)
   ) |>
-    dplyr::filter(!is.na(player_key), nzchar(player_key), is.finite(avg), avg >= 50, avg <= 135) |>
+    dplyr::filter(!is.na(player_key), nzchar(player_key), is.finite(avg)) |>
     dplyr::group_by(player_key) |>
     dplyr::summarise(
       live_n_new = dplyr::n(),
@@ -1571,16 +1664,28 @@ apply_live_tournament_momentum <- function(ratings,
 #' @param first_to_legs Legs per set (only used when `format = "sets"`, default `3L`).
 #' @param tiebreak_deciding_set Logical; deciding-set tie-break rule.
 #' @param model `"darts_leg_model"` from [fit_leg_model()].
-#' @param default_avg Fallback `avg_skill` if a player is unseen (default `84.5`).
-#' @param default_bt Fallback `bt_theta` if a player is unseen (default `-0.25`).
+#' @param default_avg Fallback `avg_skill` if a player is unseen (default `83.0`).
+#' @param default_bt Fallback `bt_theta` if a player is unseen (default `-0.35`).
 #' @param default_sd Fallback `rating_sd` if a player is unseen (default `4.5`).
 #' @param completed_results Optional data frame of earlier completed matches from
-#'   the same tournament (e.g. Friday/Saturday European Tour matches) passed to
-#'   [apply_live_tournament_momentum()] before pricing.
+#'   the same tournament (e.g. Friday/Saturday European Tour matches or earlier
+#'   same-day Sunday rounds) passed to [apply_live_tournament_momentum()] before
+#'   pricing.
 #' @param stage_split_beta Optional match-logit offset slope applied to
-#'   `stage_split_eb` differential via [adjust_darts_stage_split()]. Defaults to
-#'   `NULL` (uses `model$stage_split_beta %||% 0.0` so existing `b_stage > 0`
-#'   artifacts are not double-counted).
+#'   `stage_split_eb` differential via [adjust_darts_stage_split()] ONLY when
+#'   `is_stage` is `TRUE` (strictly zero on floor/Players Championship).
+#'   Defaults to `NULL` (uses `model$stage_split_beta %||% 0.0`).
+#' @param is_stage Logical; if `TRUE` (default for live TV/Euro stage markets),
+#'   applies tier-conditioned `stage_split_eb` adjustment; if `FALSE` (floor /
+#'   Players Championship), skips `stage_split_eb` cleanly. Overridden when
+#'   `tier` is explicitly supplied.
+#' @param tier Optional tour tier string (e.g. `"major_tv"`, `"euro_tour"`,
+#'   `"players_championship"`). When supplied, sets stage conditioning to `TRUE`
+#'   for TV/Euro/World Series tiers and `FALSE` for floor tiers.
+#' @param current_date Optional target match `Date` forwarded to
+#'   [apply_live_tournament_momentum()] for strictly causal same-day filtering.
+#' @param current_round Optional target match round label or integer rank
+#'   forwarded to [apply_live_tournament_momentum()].
 #' @return A 1-row tibble with ratings, hold probabilities, `p_win_1`, `p_win_2`,
 #'   `fair_odds_1`, `fair_odds_2`.
 #' @export
@@ -1596,10 +1701,19 @@ predict_match <- function(player1,
                           default_bt = -0.35,
                           default_sd = 4.5,
                           completed_results = NULL,
-                          stage_split_beta = NULL) {
+                          stage_split_beta = NULL,
+                          is_stage = TRUE,
+                          tier = NULL,
+                          current_date = NULL,
+                          current_round = NULL) {
   format <- match.arg(format)
   if (!is.null(completed_results) && nrow(completed_results) > 0L) {
-    ratings <- apply_live_tournament_momentum(ratings, completed_results)
+    ratings <- apply_live_tournament_momentum(
+      ratings,
+      completed_results,
+      current_date = current_date,
+      current_round = current_round
+    )
   }
   k1 <- make_player_key(normalize_player_name(player1))
   k2 <- make_player_key(normalize_player_name(player2))
@@ -1663,7 +1777,16 @@ predict_match <- function(player1,
     tiebreak_deciding_set = tiebreak_deciding_set
   )
 
-  ss_beta <- if (!is.null(stage_split_beta)) as.numeric(stage_split_beta) else (model$stage_split_beta %||% 0.0)
+  stage_active <- if (!is.null(tier)) {
+    tolower(trimws(as.character(tier)[1L])) %in% c("major_tv", "euro_tour", "world_series", "tv", "stage")
+  } else {
+    isTRUE(is_stage)
+  }
+  ss_beta <- if (isTRUE(stage_active)) {
+    if (!is.null(stage_split_beta)) as.numeric(stage_split_beta) else (model$stage_split_beta %||% 0.0)
+  } else {
+    0.0
+  }
   if (is.finite(ss_beta) && ss_beta != 0.0) {
     p1 <- adjust_darts_stage_split(p1, stage_split_1 = ss1, stage_split_2 = ss2, stage_split_beta = ss_beta)
   }
@@ -1698,14 +1821,14 @@ predict_match <- function(player1,
 #' @param stage_split_1,stage_split_2 Numeric vectors of `stage_split_eb` from
 #'   [compute_stage_split_eb()] or [estimate_player_ratings()] (default `0.0`).
 #' @param stage_split_beta Match-logit slope on `(stage_split_1 - stage_split_2)`
-#'   (default `0.0779`, Tune `< 2025-07-01` Ridge(25) calibration).
+#'   (default `0.1022`, Wave 4 `D3` Tune `< 2025-07-01` zero-Betfair calibration).
 #' @param cap Symmetric log-odds shift cap (default `0.80`).
 #' @return Adjusted win probability for Player 1 in `(0, 1)`.
 #' @export
 adjust_darts_stage_split <- function(p_win_1,
                                      stage_split_1 = 0.0,
                                      stage_split_2 = 0.0,
-                                     stage_split_beta = 0.0779,
+                                     stage_split_beta = 0.1022,
                                      cap = 0.80) {
   p0 <- pmin(1 - 1e-6, pmax(1e-6, as.numeric(p_win_1)))
   s1 <- ifelse(is.finite(stage_split_1), as.numeric(stage_split_1), 0.0)

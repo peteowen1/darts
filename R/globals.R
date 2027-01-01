@@ -76,5 +76,9 @@ utils::globalVariables(c(
   "sssd", "stg_180_diff_eb", "t19_17x_share", "t19_share", "vol_sd_h3",
   "w140_365", "w17x_365", "w180_120", "w180_240", "w180_365", "w180_60",
   "w180_flr", "w180_stg", "wl_120", "wl_240", "wl_365", "wl_60", "wl_flr",
-  "wl_stg", "wsv_365", "wt19_365", "is_masters_sets", "vol_sd_3da"
+  "wl_stg", "wsv_365", "wt19_365", "is_masters_sets", "vol_sd_3da",
+  "avg_raw", "is_pro_m", "is_stage_m", "opp_avg_m", "p1_avg_clean", "p1_live_tourn_mom",
+  "p1_pbp_avg_h3", "p1_stage_split_eb", "p2_avg_clean", "p2_live_tourn_mom",
+  "p2_pbp_avg_h3", "p2_stage_split_eb", "pbp_3da_clean", "round_ord", "tier_m",
+  "tourn_m", "ty"
 ))

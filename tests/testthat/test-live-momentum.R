@@ -78,7 +78,7 @@ test_that("apply_live_tournament_momentum and compute_kalman_3da apply DIDO +7.8
     player_key = c("luke_littler", "luke_humphries"),
     avg_skill = c(100.0, 98.0)
   )
-  # Raw 92.2 in DIDO world-grand-prix equals 100.0 standard -> 0 residual!
+  # Raw 92.2 / 90.2 in DIDO world-grand-prix equals 100.0 / 98.0 standard -> identical opp+DIDO avg_clean!
   wgp <- tibble::tibble(
     tournament = "world-grand-prix",
     p1_key = "luke_littler",
@@ -86,9 +86,21 @@ test_that("apply_live_tournament_momentum and compute_kalman_3da apply DIDO +7.8
     p1_avg = 92.2,
     p2_avg = 90.2
   )
-  upd <- apply_live_tournament_momentum(ratings, wgp)
-  expect_equal(upd$live_delta[1], 0.0, tolerance = 1e-6)
-  expect_equal(upd$live_delta[2], 0.0, tolerance = 1e-6)
+  std <- tibble::tibble(
+    tournament = "uk-open",
+    p1_key = "luke_littler",
+    p2_key = "luke_humphries",
+    p1_avg = 100.0,
+    p2_avg = 98.0
+  )
+  upd_wgp <- apply_live_tournament_momentum(ratings, wgp)
+  upd_std <- apply_live_tournament_momentum(ratings, std)
+  expect_equal(upd_wgp$live_delta, upd_std$live_delta, tolerance = 1e-12)
+  expect_equal(upd_wgp$live_avg, upd_std$live_avg, tolerance = 1e-12)
+  # With opp_adjust = FALSE, raw 92.2 + 7.8 = 100.0 yields exact 0 residual
+  upd_no_opp <- apply_live_tournament_momentum(ratings, wgp, opp_adjust = FALSE)
+  expect_equal(upd_no_opp$live_delta[1], 0.0, tolerance = 1e-6)
+  expect_equal(upd_no_opp$live_delta[2], 0.0, tolerance = 1e-6)
 
   # Kalman 3DA treats a 92.2 world-grand-prix DIDO match identically to a 100.0 standard match
   m_std <- tibble::tibble(
@@ -101,4 +113,94 @@ test_that("apply_live_tournament_momentum and compute_kalman_3da apply DIDO +7.8
   k_std  <- compute_kalman_3da(m_std, as_of_date = as.Date("2026-10-02"))
   k_dido <- compute_kalman_3da(m_dido, as_of_date = as.Date("2026-10-02"))
   expect_equal(k_dido$kalman_3da, k_std$kalman_3da, tolerance = 1e-6)
+})
+
+test_that("apply_live_tournament_momentum enforces strictly causal same-day round_ord < current_round_ord and opp-adjusted avg_clean", {
+  ratings <- tibble::tibble(
+    player_key = c("alpha", "beta"),
+    avg_skill = c(95.0, 95.0),
+    bt_theta = c(0.5, 0.5),
+    finishing_cva = c(0, 0),
+    stage_delta = c(0, 0),
+    stage_split_eb = c(0, 0),
+    major_exp = c(2, 2),
+    rating_sd = c(1.2, 1.2),
+    itg_rating = c(95.0, 95.0),
+    vol_sd_3da = c(5.8, 5.8)
+  )
+
+  # Euro Tour Sunday (2026-09-06): Last 48 (Fri), Last 32 (Sat), Last 16 (Sun afternoon),
+  # QF (Sun evening - target), SF & Final (Sun night - future, MUST NOT LEAK!).
+  et_res <- tibble::tibble(
+    match_date = as.Date(c("2026-09-04", "2026-09-05", "2026-09-06", "2026-09-06", "2026-09-06", "2026-09-06")),
+    round = c("Last 48", "Last 32", "Last 16", "Quarter-finals", "Semi-finals", "Final"),
+    p1_key = rep("alpha", 6L),
+    p2_key = c("opp1", "opp2", "opp3", "beta", "opp5", "opp6"),
+    p1_avg = c(98.0, 100.0, 106.0, 70.0, 120.0, 125.0),
+    p2_avg = c(90.0, 90.0, 100.0, 90.0, 90.0, 90.0)
+  )
+
+  # Strict chronological round order: Last 48 < Last 32 < Last 16 < QF < SF < Final
+  ords <- darts:::.darts_round_ord(et_res$round)
+  expect_true(all(diff(ords) > 0L))
+
+  # Target = Sunday Quarter-finals: ingests Fri L48 + Sat L32 + Sun L16 (3 matches), excludes QF/SF/Final!
+  upd_qf <- apply_live_tournament_momentum(
+    ratings, et_res,
+    current_date = as.Date("2026-09-06"),
+    current_round = "Quarter-finals"
+  )
+  expect_equal(upd_qf$live_n[1], 3L)
+  expect_equal(upd_qf$live_n[2], 0L)
+  # Opp-adjusted avg_clean for L16 (106 vs 100 opp) = 106 - 0.155 * (100 - 90) = 104.45
+  expected_avg_clean <- mean(c(98.0, 100.0, 106.0 - 0.155 * 10.0))
+  expect_equal(upd_qf$live_avg[1], expected_avg_clean, tolerance = 1e-12)
+  expect_equal(
+    upd_qf$live_delta[1],
+    0.22 * (3 / 4) * (expected_avg_clean - 95.0),
+    tolerance = 1e-12
+  )
+
+  # Target = Sunday without current_round: excludes ALL Sunday matches (only Fri L48 + Sat L32 = 2 matches)
+  upd_no_rnd <- apply_live_tournament_momentum(
+    ratings, et_res,
+    current_date = as.Date("2026-09-06")
+  )
+  expect_equal(upd_no_rnd$live_n[1], 2L)
+  expect_equal(upd_no_rnd$live_avg[1], 99.0, tolerance = 1e-12)
+
+  # Target = Sunday Last 16: excludes Sunday L16/QF/SF/Final (only Fri + Sat = 2 matches)
+  upd_l16 <- apply_live_tournament_momentum(
+    ratings, et_res,
+    current_date = as.Date("2026-09-06"),
+    current_round = "Last 16"
+  )
+  expect_equal(upd_l16$live_n[1], 2L)
+
+  # Target = Sunday Final: ingests all 5 earlier rounds (L48, L32, L16, QF, SF) and excludes Final!
+  upd_fin <- apply_live_tournament_momentum(
+    ratings, et_res,
+    current_date = as.Date("2026-09-06"),
+    current_round = "Final"
+  )
+  expect_equal(upd_fin$live_n[1], 5L)
+  expect_equal(upd_fin$live_n[2], 1L)
+
+  # predict_match forwards current_date/current_round and maintains exact swap symmetry < 1e-12
+  pm_ab <- predict_match(
+    "alpha", "beta", ratings,
+    format = "legs", first_to = 6L,
+    completed_results = et_res,
+    current_date = as.Date("2026-09-06"),
+    current_round = "Quarter-finals"
+  )
+  pm_ba <- predict_match(
+    "beta", "alpha", ratings,
+    format = "legs", first_to = 6L,
+    completed_results = et_res,
+    current_date = as.Date("2026-09-06"),
+    current_round = "Quarter-finals"
+  )
+  expect_gt(pm_ab$p_win_1, 0.52)
+  expect_equal(pm_ab$p_win_1 + pm_ba$p_win_1, 1.0, tolerance = 1e-12)
 })

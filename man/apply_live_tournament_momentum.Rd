@@ -8,7 +8,12 @@ apply_live_tournament_momentum(
   ratings,
   completed_results = NULL,
   weight = 0.22,
-  cap = 2.5
+  cap = 2.5,
+  current_date = NULL,
+  current_round = NULL,
+  current_round_ord = NULL,
+  max_days_back = 21L,
+  opp_adjust = TRUE
 )
 }
 \arguments{
@@ -17,12 +22,33 @@ and \code{avg_skill}.}
 
 \item{completed_results}{Data frame of completed matches in the current event
 with columns \code{p1_key}, \code{p2_key}, \code{p1_avg}, \code{p2_avg} (or \code{player1}, \code{player2}
-which are normalized via \code{\link[=make_player_key]{make_player_key()}}).}
+which are normalized via \code{\link[=make_player_key]{make_player_key()}}), and optionally \code{match_date},
+\code{round}, \code{round_ord}, \code{tournament}.}
 
 \item{weight}{Shrinkage multiplier on the within-tournament 3DA residual
 (default \code{0.22}).}
 
 \item{cap}{Symmetric cap in 3DA points on \code{live_delta} (default \code{2.5}).}
+
+\item{current_date}{Optional target match \code{Date}. When provided alongside
+\code{completed_results$match_date}, enforces strict causality: keeps matches
+with \code{match_date < current_date}, or same-day matches strictly prior in
+round order (\code{match_date == current_date & round_ord > 0 & round_ord < current_round_ord}),
+within \code{max_days_back} days.}
+
+\item{current_round}{Optional target match round label (e.g. \code{"Quarter-finals"},
+\code{"SF"}, \code{"Final"}) or integer round rank used to derive \code{current_round_ord}.}
+
+\item{current_round_ord}{Optional explicit integer round rank of the target
+match (\verb{Last 48 = 3 < Last 32 = 4 < Last 16 = 5 < QF = 6 < SF = 7 < Final = 8}).}
+
+\item{max_days_back}{Maximum calendar-day lookback window when \code{current_date}
+is supplied (default \code{21L}).}
+
+\item{opp_adjust}{Logical; if \code{TRUE} (default), applies opponent-3DA
+adjustment \code{-0.155 * (opp_adj - 90.0)} alongside the DIDO \code{+7.8} offset
+to produce \code{avg_clean} (coalescing missing/invalid opponent 3DA to neutral
+\code{90.0}).}
 }
 \value{
 \code{ratings} with updated \code{avg_skill}, plus \code{pre_avg_skill}, \code{live_n},
@@ -30,13 +56,14 @@ which are normalized via \code{\link[=make_player_key]{make_player_key()}}).}
 }
 \description{
 Updates each player's \code{avg_skill} using completed matches from the current
-tournament (e.g. Friday/Saturday European Tour rounds before Sunday L16->Final
-pricing, or earlier World Championship rounds). Empirically validated across
-2,497 TV Major next-round performances (\code{t = +17.52}, \code{z = +3.34}) and closes
-the European Tour Sunday finals-day gap (\code{n = 163}).
+tournament (e.g. Friday/Saturday European Tour rounds and earlier Sunday
+same-day rounds before QF/SF/Final pricing, or earlier World Championship
+rounds). Supports strictly causal same-day prior-round filtering via
+\code{round_ord < current_round_ord} (\verb{Last 48 < Last 32 < Last 16 < QF < SF < Final})
+and opponent/DIDO-adjusted \code{avg_clean}.
 }
 \details{
 The adjustment uses shrinkage \code{weight * (n / (n + 1)) * (live_avg - pre_avg_skill)}
 clamped to \verb{[-cap, +cap]} (defaults: \code{weight = 0.22}, \code{cap = 2.5}), filtering
-out anomalous/missing 3DAs outside \verb{[50, 130]}.
+out anomalous/missing 3DAs outside \verb{[45, 135]}.
 }

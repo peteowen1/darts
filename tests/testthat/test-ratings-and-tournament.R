@@ -501,3 +501,58 @@ test_that("predict_match honours vol_sd_3da heteroscedastic volatility", {
   expect_gt(p_metro, p_bomber)
   expect_gt(p_bomber, 0.5)
 })
+
+test_that("estimate_player_ratings keeps avg_skill unpolluted by stage_split_eb and predict_match gates stage_split_eb by is_stage/tier with exact symmetry", {
+  # Stage Star averages 102 on TV stage and 94 on PC floor; Floor Pro averages 92 on TV stage and 96 on PC floor
+  m <- tibble::tibble(
+    match_id = sprintf("w4_%02d", 1:24),
+    match_date = as.Date("2025-05-01") + 0:23,
+    tournament = c(rep("uk-open", 12), rep("pc-1", 12)),
+    tier = c(rep("major_tv", 12), rep("players_championship", 12)),
+    is_sets = rep(FALSE, 24),
+    p1_key = rep("stage star", 24), p1_name = rep("Stage Star", 24),
+    p2_key = rep("floor pro", 24),  p2_name = rep("Floor Pro", 24),
+    p1_score = rep(6L, 24), p2_score = rep(5L, 24),
+    p1_avg = c(rep(102.0, 12), rep(94.0, 12)),
+    p2_avg = c(rep(92.0, 12),  rep(96.0, 12))
+  )
+
+  rat <- estimate_player_ratings(m, as_of_date = as.Date("2025-12-31"), include_elo = FALSE, use_kalman = FALSE)
+  r_star <- rat[rat$player_key == "stage star", ]
+  r_flr  <- rat[rat$player_key == "floor pro", ]
+
+  # Verify avg_skill equals clean avg_skill_2h with ZERO unconditional +0.80 * stage_split_eb baking
+  expect_gt(r_star$stage_split_eb, 1.0)
+  expect_lt(r_flr$stage_split_eb, -0.5)
+  expect_equal(r_star$avg_skill, r_star$avg_skill_2h, tolerance = 1e-12)
+  expect_equal(r_flr$avg_skill, r_flr$avg_skill_2h, tolerance = 1e-12)
+
+  # predict_match applies stage_split_eb ONLY when is_stage = TRUE (or TV/Euro tier), ZERO on floor
+  mod_d3   <- fit_leg_model(default_b_stage = 0.0, stage_split_beta = 0.1022)
+  mod_zero <- fit_leg_model(default_b_stage = 0.0, stage_split_beta = 0.0)
+
+  pm_stg_ab <- predict_match("Stage Star", "Floor Pro", rat, format = "legs", first_to = 6L,
+                             model = mod_d3, is_stage = TRUE)
+  pm_stg_ba <- predict_match("Floor Pro", "Stage Star", rat, format = "legs", first_to = 6L,
+                             model = mod_d3, is_stage = TRUE)
+  pm_flr_ab <- predict_match("Stage Star", "Floor Pro", rat, format = "legs", first_to = 6L,
+                             model = mod_d3, is_stage = FALSE)
+  pm_flr_ba <- predict_match("Floor Pro", "Stage Star", rat, format = "legs", first_to = 6L,
+                             model = mod_d3, is_stage = FALSE)
+  pm_pc     <- predict_match("Stage Star", "Floor Pro", rat, format = "legs", first_to = 6L,
+                             model = mod_d3, tier = "players_championship")
+  pm_et     <- predict_match("Stage Star", "Floor Pro", rat, format = "legs", first_to = 6L,
+                             model = mod_d3, tier = "euro_tour")
+  pm_zero   <- predict_match("Stage Star", "Floor Pro", rat, format = "legs", first_to = 6L,
+                             model = mod_zero, is_stage = TRUE)
+
+  # Floor (is_stage = FALSE and tier = "players_championship") applies ZERO stage_split_eb
+  expect_equal(pm_flr_ab$p_win_1, pm_zero$p_win_1, tolerance = 1e-12)
+  expect_equal(pm_pc$p_win_1, pm_zero$p_win_1, tolerance = 1e-12)
+  # Stage (is_stage = TRUE and tier = "euro_tour") lifts Stage Star strictly above floor prob
+  expect_equal(pm_et$p_win_1, pm_stg_ab$p_win_1, tolerance = 1e-12)
+  expect_gt(pm_stg_ab$p_win_1, pm_flr_ab$p_win_1 + 0.04)
+  # Exact P1 <-> P2 swap symmetry (< 1e-12) on BOTH stage and floor
+  expect_equal(pm_stg_ab$p_win_1 + pm_stg_ba$p_win_1, 1.0, tolerance = 1e-12)
+  expect_equal(pm_flr_ab$p_win_1 + pm_flr_ba$p_win_1, 1.0, tolerance = 1e-12)
+})
