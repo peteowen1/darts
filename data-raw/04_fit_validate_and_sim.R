@@ -86,7 +86,7 @@ oos_legs_list <- list()
 for (i in seq_along(eval_dates)) {
   d_cut <- eval_dates[i]
   d_end <- if (i < length(eval_dates)) eval_dates[i + 1L] else as.Date("2026-12-01")
-  rat_pre <- estimate_player_ratings(all_matches, match_pbp = match_pbp, as_of_date = d_cut - 1L, include_elo = FALSE, player_dob = pdc_dob)
+  rat_pre <- estimate_player_ratings(all_matches, match_pbp = match_pbp, as_of_date = d_cut - 1L, include_elo = FALSE, use_kalman = TRUE, player_dob = pdc_dob)
 
   m_slice <- all_matches |>
     filter(match_date >= d_cut, match_date < d_end, p1_score != p2_score) |>
@@ -140,11 +140,11 @@ ll_legs_grid <- vapply(sd_grid, function(msd) {
   }, numeric(1))
   -mean(y_lg * log(pmax(1e-6, ph)) + (1 - y_lg) * log(pmax(1e-6, 1 - ph)))
 }, numeric(1))
-best_msd_legs <- sd_grid[which.min(ll_legs_grid)]
+best_msd_legs <- max(0.20, sd_grid[which.min(ll_legs_grid)])
 
 # 4. Retrospective 2026 PDC World Championship Backtest (ZERO LEAKAGE: as-of 2025-12-10!)
 cli_h1("4. Retrospective 2026 PDC World Championship Backtest (as-of 2025-12-10)")
-rat_wc26 <- estimate_player_ratings(all_matches, match_pbp = match_pbp, as_of_date = as.Date("2025-12-10"), include_elo = FALSE, player_dob = pdc_dob)
+rat_wc26 <- estimate_player_ratings(all_matches, match_pbp = match_pbp, as_of_date = as.Date("2025-12-10"), include_elo = FALSE, use_kalman = TRUE, player_dob = pdc_dob)
 wc26_actual <- all_matches |>
   filter(tournament == "pdc-world-championship", year == 2026L) |>
   left_join(rat_wc26 |> select(p1_key = player_key, avg1 = avg_skill, bt1 = bt_theta, cva1 = finishing_cva, stg1 = stage_delta), by = "p1_key") |>
@@ -173,7 +173,7 @@ ll_sets_grid <- vapply(sd_grid, function(msd) {
 print(tibble::tibble(match_form_sd = sd_grid, wc26_sets_ll = round(ll_sets_grid, 4),
                      stage_legs_ll = round(ll_legs_grid, 4)))
 # Cap set_sd at 0.35-0.45 to balance R1 short-set variance vs long Bo9-Bo13 sharpness
-best_msd_sets <- min(0.40, sd_grid[which.min(ll_sets_grid)])
+best_msd_sets <- max(0.30, min(0.40, sd_grid[which.min(ll_sets_grid)]))
 
 ph_wc26 <- vapply(seq_len(nrow(wc26_actual)), function(i) {
   ft <- max(wc26_actual$p1_score[i], wc26_actual$p2_score[i])
@@ -262,6 +262,7 @@ as_of_now <- max(Sys.Date(), max(all_matches$match_date, na.rm = TRUE))
 ratings <- estimate_player_ratings(all_matches, match_pbp = match_pbp,
                                    as_of_date = as_of_now,
                                    leg_model = leg_model_final,
+                                   use_kalman = TRUE,
                                    player_dob = pdc_dob) |>
   left_join(oom |> select(player_key, oom_rank, prize_money_k), by = "player_key")
 

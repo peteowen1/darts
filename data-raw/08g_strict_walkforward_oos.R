@@ -14,7 +14,7 @@
 #        - Training pool uses monthly causal cutoffs (as_of_date = month_start - 1)
 #          aligned with quarterly fold starts so no match >= test_start ever enters.
 #        - Scored Betfair matches use fresh daily ratings (as_of_date = match_date - 1,
-#          use_kalman = FALSE, include_elo = FALSE).
+#          use_kalman = TRUE, include_elo = FALSE).
 #   3. Evaluates against BOTH Betfair Closing (n = 1,263) and Betfair Opening
 #      (where valid), with 2% net commission.
 #   4. Saves per-match predictions + Betfair probs + outcomes to
@@ -170,7 +170,7 @@ build_month_slice <- function(idx, month_cuts_in, all_m_in, pbp_m_in, legs_in) {
   rat <- estimate_player_ratings(
     all_m_in, match_pbp = pbp_m_in,
     as_of_date = d_cut - 1L,
-    include_elo = FALSE, use_kalman = FALSE
+    include_elo = FALSE, use_kalman = TRUE
   )
 
   m_j <- m_sub |>
@@ -239,7 +239,7 @@ cli_alert_success(
 )
 
 # ------------------------------------------------------------------------------
-# 3. Compute fresh daily pre-match ratings (as_of_date = d - 1, use_kalman = FALSE)
+# 3. Compute fresh daily pre-match ratings (as_of_date = d - 1, use_kalman = TRUE)
 #    for the 2024-2026 Betfair test matches
 # ------------------------------------------------------------------------------
 cli_h1("3. Computing fresh daily pre-match ratings for 2024-2026 Betfair test dates")
@@ -251,18 +251,18 @@ compute_daily_rat <- function(d_chr, all_m_in, pbp_m_in, keys_needed) {
   rat <- estimate_player_ratings(
     all_m_in, match_pbp = pbp_m_in,
     as_of_date = d - 1L,
-    include_elo = FALSE, use_kalman = FALSE
+    include_elo = FALSE, use_kalman = TRUE
   )
   rat |>
     filter(player_key %in% keys_needed) |>
     transmute(
       match_date = d, player_key,
-      avg_skill = avg_skill_2h, bt_theta, finishing_cva, stage_delta,
+      avg_skill, bt_theta, finishing_cva, stage_delta,
       major_exp, rating_sd, n_matches
     )
 }
 
-daily_cache_fp <- file.path(out_dir, "v6_daily_2024_2026.parquet")
+daily_cache_fp <- file.path(out_dir, "v6_kalman_daily_2024_2026.parquet")
 if (file.exists(daily_cache_fp)) {
   daily_rat <- read_parquet(daily_cache_fp)
   cli_alert_success("Loaded cached fresh daily pre-match ratings ({nrow(daily_rat)} player-dates) from {daily_cache_fp}")
@@ -363,7 +363,8 @@ eval_match_ll <- function(df_m, mod, es, msd_legs, msd_sets) {
 }
 
 fold_starts <- seq(as.Date("2024-01-01"), as.Date("2026-10-01"), by = "3 months")
-sd_grid <- c(0.0, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55)
+sd_grid_legs <- c(0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55)
+sd_grid_sets <- c(0.30, 0.35, 0.40, 0.45, 0.50, 0.55)
 es_grid <- seq(0.68, 1.08, by = 0.04)
 
 fold_param_rows <- list()
@@ -386,26 +387,27 @@ for (fi in seq_along(fold_starts)) {
   # A. Fit leg GLM strictly on < test_start PBP legs (falls back to structural prior if <500 legs, i.e. 2024-Q1)
   lm_f <- fit_leg_model(
     if (nrow(tr_l) >= 500L) tr_l else NULL,
-    match_form_sd = 0.0,
-    match_form_sd_sets = 0.0,
+    match_form_sd = 0.20,
+    match_form_sd_sets = 0.30,
     epistemic_scale = 0.85
   )
 
   # B. Calibrate eta_scale & form SDs strictly on < test_start TV/Euro & Set-Play matches (zero Betfair odds!)
+  # Wave 5 Slice 2: enforce causal non-zero floor msd_legs >= 0.20, msd_sets >= 0.30 to prevent 0.00-MSD collapse.
   tr_legs_tv <- tr_m |> filter(!is_sets, tier %in% c("major_tv", "euro_tour"))
   tr_sets    <- tr_m |> filter(is_sets)
   tr_tv_all  <- tr_m |> filter(tier %in% c("major_tv", "euro_tour"))
 
   # Pass 1: initial form SDs at eta_scale = 1.0
-  msd_l <- sd_grid[which.min(vapply(sd_grid, function(s) eval_match_ll(tr_legs_tv, lm_f, 1.0, s, 0.35), numeric(1)))]
-  msd_s <- sd_grid[which.min(vapply(sd_grid, function(s) eval_match_ll(tr_sets,    lm_f, 1.0, msd_l, s), numeric(1)))]
+  msd_l <- max(0.20, sd_grid_legs[which.min(vapply(sd_grid_legs, function(s) eval_match_ll(tr_legs_tv, lm_f, 1.0, s, 0.35), numeric(1)))])
+  msd_s <- max(0.30, sd_grid_sets[which.min(vapply(sd_grid_sets, function(s) eval_match_ll(tr_sets,    lm_f, 1.0, msd_l, s), numeric(1)))])
 
   # Calibrate eta_scale on < test_start TV/Euro matches
   es_opt <- es_grid[which.min(vapply(es_grid, function(e) eval_match_ll(tr_tv_all, lm_f, e, msd_l, msd_s), numeric(1)))]
 
   # Pass 2: refine form SDs at calibrated eta_scale (still strictly < test_start)
-  msd_l <- sd_grid[which.min(vapply(sd_grid, function(s) eval_match_ll(tr_legs_tv, lm_f, es_opt, s, msd_s), numeric(1)))]
-  msd_s <- sd_grid[which.min(vapply(sd_grid, function(s) eval_match_ll(tr_sets,    lm_f, es_opt, msd_l, s), numeric(1)))]
+  msd_l <- max(0.20, sd_grid_legs[which.min(vapply(sd_grid_legs, function(s) eval_match_ll(tr_legs_tv, lm_f, es_opt, s, msd_s), numeric(1)))])
+  msd_s <- max(0.30, sd_grid_sets[which.min(vapply(sd_grid_sets, function(s) eval_match_ll(tr_sets,    lm_f, es_opt, msd_l, s), numeric(1)))])
 
   lm_f$eta_scale          <- es_opt
   lm_f$match_form_sd      <- msd_l

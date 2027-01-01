@@ -556,3 +556,78 @@ test_that("estimate_player_ratings keeps avg_skill unpolluted by stage_split_eb 
   expect_equal(pm_stg_ab$p_win_1 + pm_stg_ba$p_win_1, 1.0, tolerance = 1e-12)
   expect_equal(pm_flr_ab$p_win_1 + pm_flr_ba$p_win_1, 1.0, tolerance = 1e-12)
 })
+
+test_that("Wave 5 Slice 2 enforces non-zero msd floors (msd_legs >= 0.20, msd_sets >= 0.30) in fit_leg_model() and predict_match() with < 1e-12 symmetry", {
+  # 1. fit_leg_model() fallback path clamps 0.00 / sub-floor MSDs to 0.20 (legs) and 0.30 (sets)
+  m_zero <- fit_leg_model(match_form_sd = 0.0, match_form_sd_sets = 0.0)
+  expect_equal(m_zero$match_form_sd, 0.20, tolerance = 1e-12)
+  expect_equal(m_zero$match_form_sd_sets, 0.30, tolerance = 1e-12)
+
+  m_low <- fit_leg_model(match_form_sd = 0.12, match_form_sd_sets = 0.18)
+  expect_equal(m_low$match_form_sd, 0.20, tolerance = 1e-12)
+  expect_equal(m_low$match_form_sd_sets, 0.30, tolerance = 1e-12)
+
+  m_hi <- fit_leg_model(match_form_sd = 0.28, match_form_sd_sets = 0.42)
+  expect_equal(m_hi$match_form_sd, 0.28, tolerance = 1e-12)
+  expect_equal(m_hi$match_form_sd_sets, 0.42, tolerance = 1e-12)
+
+  # 2. fit_leg_model() GLM-fitted path (nrow >= 500) also enforces the causal floors
+  set.seed(20270101L)
+  n_l <- 600L
+  d_avg <- rnorm(n_l, 0, 5)
+  d_bt  <- rnorm(n_l, 0, 0.5)
+  leg_syn <- tibble::tibble(
+    d_avg = d_avg,
+    d_bt = d_bt,
+    d_cva = rnorm(n_l, 0, 0.02),
+    d_stage = rnorm(n_l, 0, 0.5),
+    starter_won = rbinom(n_l, 1L, stats::plogis(0.45 + 0.055 * d_avg + 0.40 * d_bt))
+  )
+  m_fit <- fit_leg_model(leg_syn, match_form_sd = 0.0, match_form_sd_sets = 0.0)
+  expect_true(isTRUE(m_fit$fitted))
+  expect_equal(m_fit$match_form_sd, 0.20, tolerance = 1e-12)
+  expect_equal(m_fit$match_form_sd_sets, 0.30, tolerance = 1e-12)
+
+  # 3. predict_match() enforces the floor even when passed a mutated model with 0.00 MSD
+  rat_syn <- tibble::tibble(
+    player_key = c("alpha", "beta"),
+    player_name = c("Alpha", "Beta"),
+    itg_rating = c(99.0, 91.0),
+    avg_skill = c(99.0, 91.0),
+    bt_theta = c(0.85, 0.05),
+    finishing_cva = c(0.01, -0.01),
+    stage_delta = c(0.0, 0.0),
+    stage_split_eb = c(1.2, -0.8),
+    major_exp = c(2.5, 1.5),
+    rating_sd = c(1.0, 1.0),
+    vol_sd_3da = c(5.8, 5.8)
+  )
+  mod_floor <- fit_leg_model(match_form_sd = 0.20, match_form_sd_sets = 0.30, epistemic_scale = 0.0, stage_split_beta = 0.0)
+  mod_mut0  <- mod_floor
+  mod_mut0$match_form_sd <- 0.0
+  mod_mut0$match_form_sd_sets <- 0.0
+
+  pm_leg_0  <- predict_match("Alpha", "Beta", rat_syn, format = "legs", first_to = 6L, model = mod_mut0, is_stage = FALSE)
+  pm_leg_fl <- predict_match("Alpha", "Beta", rat_syn, format = "legs", first_to = 6L, model = mod_floor, is_stage = FALSE)
+  pm_set_0  <- predict_match("Alpha", "Beta", rat_syn, format = "sets", first_to = 3L, model = mod_mut0, is_stage = FALSE)
+  pm_set_fl <- predict_match("Alpha", "Beta", rat_syn, format = "sets", first_to = 3L, model = mod_floor, is_stage = FALSE)
+
+  expect_equal(pm_leg_0$p_win_1, pm_leg_fl$p_win_1, tolerance = 1e-12)
+  expect_equal(pm_set_0$p_win_1, pm_set_fl$p_win_1, tolerance = 1e-12)
+
+  # Confirm floored predict_match avoids 0.00-MSD overconfidence on the favourite
+  lp <- predict_leg_probs(99.0, 91.0, 0.85, 0.05, 0.01, -0.01, 0.0, 0.0, 2.5, 1.5, model = mod_floor)
+  p_raw0_leg <- prob_match_integrated(lp$eta_skill, mod_floor$b0, match_form_sd = 0.0, format = "legs", first_to = 6L, p_bull_1 = lp$p_bull_1)
+  p_raw0_set <- prob_match_integrated(lp$eta_skill, mod_floor$b0, match_form_sd = 0.0, format = "sets", first_to = 3L, p_bull_1 = lp$p_bull_1)
+  expect_lt(pm_leg_0$p_win_1, p_raw0_leg)
+  expect_lt(pm_set_0$p_win_1, p_raw0_set)
+
+  # 4. Exact P1 <-> P2 swap symmetry (< 1e-12) on BOTH legs and sets (with stage_split_beta active too)
+  mod_full <- fit_leg_model(match_form_sd = 0.0, match_form_sd_sets = 0.0, stage_split_beta = 0.1022)
+  for (fmt in c("legs", "sets")) {
+    ft <- if (fmt == "sets") 4L else 6L
+    p_ab <- predict_match("Alpha", "Beta", rat_syn, format = fmt, first_to = ft, model = mod_full, is_stage = TRUE)$p_win_1
+    p_ba <- predict_match("Beta", "Alpha", rat_syn, format = fmt, first_to = ft, model = mod_full, is_stage = TRUE)$p_win_1
+    expect_equal(p_ab + p_ba, 1.0, tolerance = 1e-12)
+  }
+})
