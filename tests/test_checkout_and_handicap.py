@@ -104,15 +104,16 @@ def test_checkout_ev_coherence_monotonicity_and_symmetry():
     params = {
         "mode": "ev_dp",
         "features": ["avg_own", "opp_avg"],
-        "alpha_m": np.array([-2.35, -2.69, -2.92, -3.12, -3.39, -3.72]),
-        "alpha_p": np.array([-2.25, -2.50, -2.92]),
-        "w": np.array([0.10, 0.23]),
-        "tail_beta_avg": 0.0,
+        "alpha_m": np.array([-2.32, -2.68, -2.93, -3.14, -3.43, -3.75, -3.89, -4.15, -4.79, -5.33]),
+        "alpha_p": np.array([-2.25, -2.50, -2.95, -3.46, -3.79, -4.19]),
+        "w": np.array([0.16, 0.19]),
+        "tail_beta_avg": 0.08,
         "gamma_form": 0.0,
         "inv_r": 0.0,
-        "b0": 0.45,
-        "eta_slope": 0.088,
+        "b0": 0.51,
+        "eta_slope": 0.0704,
         "msd": 0.25,
+        "msd_sets": 0.35,
     }
     pm, p1, p2 = mod._predict_ev_checkout_probs(df, params)
     # Monotonic across thresholds
@@ -168,7 +169,11 @@ def test_exported_json_artifacts_and_no_em_dashes():
     if co_json.exists():
         spec = json.loads(co_json.read_text(encoding="utf-8"))
         assert spec["schema_version"] == 1
-        assert spec["model_version"] == "co_h4_opponent_pressure_spine"
+        assert spec["model_version"] == "co_h5_ext10_tba_w4dp"
+        assert spec["dp_engine"]["b0"] == 0.51
+        assert spec["dp_engine"]["eta_slope"] == 0.0704
+        assert spec["dp_engine"]["match_form_sd"] == 0.25
+        assert spec["dp_engine"]["match_form_sd_sets"] == 0.35
         assert spec["locked_oos_validation"]["delta_vs_baseline"] < 0.0
         assert spec["locked_oos_validation"]["cluster_bootstrap_p_vs_baseline"] < 0.05
 
