@@ -1563,6 +1563,7 @@ def _fit_co_ev_model(
     b0: float = 0.45,
     eta_slope: float = 0.088,
     msd: float = 0.25,
+    msd_sets: float = 0.35,
 ) -> Dict[str, Any]:
     """
     Fit EV checkout hazard model strictly on train_df (< 2025-01-01) using 4-fold
@@ -1610,6 +1611,7 @@ def _fit_co_ev_model(
             "b0": b0,
             "eta_slope": eta_slope,
             "msd": msd,
+            "msd_sets": msd_sets,
         }
 
     def _fit_single(
@@ -1755,6 +1757,7 @@ def _fit_co_ev_model(
             b0=b0,
             eta_slope=eta_slope,
             msd=msd,
+            msd_sets=msd_sets,
         )
         am_base = base_pr["alpha_m"].copy()
         ap_base = base_pr["alpha_p"].copy()
@@ -1955,6 +1958,7 @@ def fit_checkout_hypothesis(hyp_id: str, train_df: pd.DataFrame) -> Dict[str, An
             b0=0.51,
             eta_slope=0.0704,
             msd=0.25,
+            msd_sets=0.35,
         )
     if hyp_id == "co_h5_pressure_pbp_and_tail_slope":
         # Penalized PBP finishing/zone/pressure residuals + non-proportional tail slope on kept H4
@@ -2824,6 +2828,7 @@ def export_promoted_json_artifacts(
                 "b0": float(full_params.get("b0", 0.45)),
                 "eta_slope": float(full_params.get("eta_slope", 0.088)),
                 "match_form_sd": float(full_params.get("msd", 0.25)),
+                "match_form_sd_sets": float(full_params.get("msd_sets", 0.35)),
                 "gh_z": [round(float(x), 8) for x in GH_Z7],
                 "gh_w": [round(float(x), 10) for x in GH_W7],
             },
