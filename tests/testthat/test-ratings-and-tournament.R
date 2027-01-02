@@ -631,3 +631,27 @@ test_that("Wave 5 Slice 2 enforces non-zero msd floors (msd_legs >= 0.20, msd_se
     expect_equal(p_ab + p_ba, 1.0, tolerance = 1e-12)
   }
 })
+
+test_that("export_itg_parquets writes model_leg_v1.json with Wave 5 leg_model parameters for R/Python parity", {
+  td <- tempfile("darts_leg_json_")
+  dir.create(td, recursive = TRUE)
+  on.exit(unlink(td, recursive = TRUE), add = TRUE)
+
+  lm <- fit_leg_model(match_form_sd = 0.25, match_form_sd_sets = 0.40, stage_split_beta = 0.1022)
+  lm$eta_scale <- 0.92
+  rat <- tibble::tibble(
+    player_key = c("a", "b"), player_name = c("A", "B"),
+    itg_rating = c(95.0, 90.0), avg_skill = c(95.0, 90.0)
+  )
+  wc_sim <- list(summary = tibble::tibble(player_key = "a", p_Winner = 0.5), r1_matchups = tibble::tibble())
+  export_itg_parquets(ratings = rat, wc_sim = wc_sim, out_dir = td, leg_model = lm)
+
+  jp <- file.path(td, "model_leg_v1.json")
+  expect_true(file.exists(jp))
+  spec <- jsonlite::fromJSON(jp)
+  expect_equal(spec$model_version, "darts_leg_model_v5_wave5")
+  expect_equal(spec$match_form_sd_legs, 0.25, tolerance = 1e-9)
+  expect_equal(spec$match_form_sd_sets, 0.40, tolerance = 1e-9)
+  expect_equal(spec$stage_split_beta, 0.1022, tolerance = 1e-9)
+  expect_equal(spec$eta_scale, 0.92, tolerance = 1e-9)
+})
