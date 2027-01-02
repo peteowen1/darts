@@ -128,6 +128,33 @@ export_itg_parquets <- function(ratings,
     write_180s_model_json(model_180s, file.path(out_dir, "model_180s_v2.json"))
   }
 
+  if (!is.null(leg_model) && is.list(leg_model)) {
+    leg_spec <- list(
+      model_version = "darts_leg_model_v5_wave5",
+      b0 = as.numeric(leg_model$b0 %||% 0.504)[1L],
+      b_avg = as.numeric(leg_model$b_avg %||% 0.063)[1L],
+      b_bt = as.numeric(leg_model$b_bt %||% 0.3046)[1L],
+      b_cva = as.numeric(leg_model$b_cva %||% 0.60)[1L],
+      b_stage = as.numeric(leg_model$b_stage %||% 0.0)[1L],
+      b_major_exp = as.numeric(leg_model$b_major_exp %||% 0.01)[1L],
+      eta_scale = as.numeric(leg_model$eta_scale %||% 0.92)[1L],
+      match_form_sd_legs = max(0.20, as.numeric(leg_model$match_form_sd %||% 0.25)[1L]),
+      match_form_sd_sets = max(0.30, as.numeric(leg_model$match_form_sd_sets %||% 0.40)[1L]),
+      epistemic_scale = as.numeric(leg_model$epistemic_scale %||% 0.85)[1L],
+      stage_split_beta = as.numeric(leg_model$stage_split_beta %||% 0.1022)[1L],
+      stage_split_cap = as.numeric(leg_model$stage_split_cap %||% 0.80)[1L],
+      bull_slope = as.numeric(leg_model$bull_slope %||% 0.22)[1L],
+      n_obs = as.integer(leg_model$n_obs %||% 0L)[1L]
+    )
+    jsonlite::write_json(
+      leg_spec,
+      file.path(out_dir, "model_leg_v1.json"),
+      auto_unbox = TRUE,
+      digits = 8,
+      pretty = TRUE
+    )
+  }
+
   cli::cli_alert_success("Exported {length(written)} ITG parquet file(s) to {.path {out_dir}}.")
   invisible(written)
 }
